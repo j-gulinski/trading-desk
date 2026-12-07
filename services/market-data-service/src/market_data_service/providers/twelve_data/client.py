@@ -68,5 +68,13 @@ class TwelveDataClient(ProviderClient):
                     quote["message"] = _data_error_detail(message)
         return payload
 
+    def time_series(self, provider_symbol, outputsize):
+        return self.get("/time_series", {
+            "symbol": provider_symbol,
+            "interval": "1min",
+            "outputsize": outputsize,
+            "timezone": "UTC",
+        })
+
     def search(self, query):
         return self.get("/symbol_search", {"symbol": query, "outputsize": 30})

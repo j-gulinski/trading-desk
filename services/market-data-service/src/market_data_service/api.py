@@ -12,6 +12,7 @@ app = bottle.Bottle()
 
 QUOTE_HISTORY_DEFAULT_LIMIT = 60
 QUOTE_HISTORY_MAX_LIMIT = 200
+MINUTE_BARS_MAX_COUNT = 5000
 
 
 @app.route("/stream")
@@ -74,10 +75,27 @@ def get_quote_history(provider, symbol):
         return json_error(f"limit must be between 1 and {QUOTE_HISTORY_MAX_LIMIT}", 400)
     history, error, status = quote_service.get_quote_history(
         provider.strip().upper(), symbol.strip().upper(), limit, query_flag("raw"),
+        query_text("kind", "quotes").lower(),
     )
     if error is not None:
         return json_error(error, status)
     return json_response(history)
+
+
+@app.route("/quotes/<provider>/<symbol>/bars/ensure", method="POST")
+def ensure_minute_bars(provider, symbol):
+    try:
+        count = int(query_text("count", ""))
+    except (TypeError, ValueError):
+        return json_error(f"count must be an integer between 1 and {MINUTE_BARS_MAX_COUNT}", 400)
+    if not 1 <= count <= MINUTE_BARS_MAX_COUNT:
+        return json_error(f"count must be between 1 and {MINUTE_BARS_MAX_COUNT}", 400)
+    result, error, status = quote_service.ensure_minute_bars(
+        provider.strip().upper(), symbol.strip().upper(), count,
+    )
+    if error is not None:
+        return json_error(error, status)
+    return json_response(result)
 
 
 @app.route("/watchlist")

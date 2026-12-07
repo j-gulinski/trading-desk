@@ -19,10 +19,10 @@ export const endpoints = {
     stream: '/api/market-data/stream',
     snapshot: '/api/market-data/snapshot',
     providers: '/api/market-data/providers',
-    quoteHistory: (provider, symbol, limit = 60, raw = false) =>
+    quoteHistory: (provider, symbol, limit = 60, raw = false, kind = 'quotes') =>
       withQuery(
         `/api/market-data/quotes/${encodeURIComponent(provider)}/${encodeURIComponent(symbol)}/history`,
-        { limit, raw: raw ? 1 : null },
+        { limit, raw: raw ? 1 : null, kind },
       ),
     curves: (raw = false) => withQuery('/api/market-data/curves', { raw: raw ? 1 : null }),
     curveRevision: (provider, curve, asOf) => (

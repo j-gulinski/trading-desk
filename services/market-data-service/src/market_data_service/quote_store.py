@@ -1,9 +1,11 @@
 import uuid
 
+from sqlalchemy import func, select
+
 from desk_runtime.db import session_scope
 from desk_runtime.functions import utcnow
 from desk_domain.models import MarketDataSnapshot, MarketDataSpotPrice, Trade
-from desk_domain.quotes import quote_market, quote_name
+from desk_domain.quotes import MINUTE_BAR, quote_market, quote_name
 
 PRICE_FIELDS = ("bid", "ask", "last", "mid")
 QUOTE_FIELDS = PRICE_FIELDS + (
@@ -21,7 +23,7 @@ CLASSIFIER_FIELDS = ("stale_after_seconds", "closed_stale_after_seconds", "marke
 
 
 def store_quote(quote, classifier):
-    """Upserts the board row, snapshotting changed prices; False for an older observation."""
+    """Upserts the board row, snapshotting each new price or provider time; False if older."""
     with session_scope() as session:
         row = (
             session.query(MarketDataSpotPrice)
@@ -44,8 +46,11 @@ def store_quote(quote, classifier):
             )
             if older_provider_clock or older_receive_clock:
                 return False
-        changed = row is None or any(
+        new_observation = row is None or any(
             getattr(row, field) != getattr(quote, field) for field in PRICE_FIELDS
+        ) or (
+            quote.provider_timestamp is not None
+            and (row.provider_timestamp is None or quote.provider_timestamp > row.provider_timestamp)
         )
         now = utcnow()
         if row is None:
@@ -60,7 +65,7 @@ def store_quote(quote, classifier):
             setattr(row, field, getattr(quote, field))
         for field in CLASSIFIER_FIELDS:
             setattr(row, field, classifier.get(field))
-        if changed:
+        if new_observation:
             snapshot_id = uuid.uuid4()
             session.add(
                 MarketDataSnapshot(
@@ -73,6 +78,50 @@ def store_quote(quote, classifier):
             session.flush()
             row.latest_snapshot_id = snapshot_id
         return True
+
+
+def store_history(quotes):
+    """Adds minute-bar snapshots for minutes the pair does not have as bars yet.
+
+    The quote board row is left as it is. Returns how many bars were added, how many the pair
+    holds between the oldest and newest given minute, and those two minutes.
+    """
+    if not quotes:
+        return {"bars": 0, "added": 0, "oldest": None, "newest": None}
+    provider, symbol = quotes[0].provider, quotes[0].symbol
+    oldest = min(quote.provider_timestamp for quote in quotes)
+    newest = max(quote.provider_timestamp for quote in quotes)
+    with session_scope() as session:
+        # two backfills of one pair must not both add the same minute
+        lock_key = func.hashtext(f"bars:{provider}:{symbol}")
+        session.execute(select(func.pg_advisory_xact_lock(lock_key)))
+        bar_minutes = session.query(MarketDataSnapshot.provider_timestamp).filter(
+            MarketDataSnapshot.provider == provider,
+            MarketDataSnapshot.symbol == symbol,
+            MarketDataSnapshot.raw_payload["kind"].astext == MINUTE_BAR,
+            MarketDataSnapshot.provider_timestamp.between(oldest, newest),
+        )
+        stored = {minute for (minute,) in bar_minutes}
+        fresh = {}
+        for quote in quotes:
+            if quote.provider_timestamp not in stored:
+                fresh.setdefault(quote.provider_timestamp, quote)
+        now = utcnow()
+        session.add_all(
+            MarketDataSnapshot(
+                snapshot_id=uuid.uuid4(),
+                created_at=now,
+                raw_payload=quote.raw_payload,
+                **{field: getattr(quote, field) for field in QUOTE_FIELDS},
+            )
+            for quote in fresh.values()
+        )
+        return {
+            "bars": len(stored) + len(fresh),
+            "added": len(fresh),
+            "oldest": oldest,
+            "newest": newest,
+        }
 
 
 def board_rows():
@@ -98,11 +147,18 @@ def board_rows():
         ]
 
 
-def quote_history(provider, symbol, limit, include_raw=False):
+HISTORY_KINDS = ("quotes", "bars")
+
+
+def quote_history(provider, symbol, limit, include_raw=False, kind="quotes"):
+    """Newest snapshots of one kind: polled quotes or closed one-minute bars, never mixed."""
     with session_scope() as session:
+        pair = session.query(MarketDataSnapshot).filter_by(provider=provider, symbol=symbol)
+        snapshot_kind = MarketDataSnapshot.raw_payload["kind"].astext
+        bars = pair.filter(snapshot_kind == MINUTE_BAR)
+        quotes = pair.filter(snapshot_kind.is_distinct_from(MINUTE_BAR))
         rows = (
-            session.query(MarketDataSnapshot)
-            .filter_by(provider=provider, symbol=symbol)
+            (bars if kind == "bars" else quotes)
             .order_by(
                 MarketDataSnapshot.provider_timestamp.desc(),
                 MarketDataSnapshot.received_at.desc(),
@@ -113,7 +169,8 @@ def quote_history(provider, symbol, limit, include_raw=False):
         return {
             "provider": provider,
             "symbol": symbol,
-            "mode": "observed_changes",
+            "mode": "minute_bars" if kind == "bars" else "observed_quotes",
+            "has_bars": session.query(bars.exists()).scalar(),
             "rows": [
                 {
                     "snapshot_id": row.snapshot_id,

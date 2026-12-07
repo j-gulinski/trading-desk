@@ -120,8 +120,11 @@ execution value, the total and its key assumptions above a compact price-source 
   live in trade metadata. Python rebuilds a typed instrument (`from_dict`) rather than
   mutating a terms bag. The blotter still receives one merged JSON object.
 - `valuations` stores calculated values, P&L and calculation context. Book and instrument
-  identity come from the trade. Quote snapshots record observed price changes per provider
-  and symbol.
+  identity come from the trade. Quote snapshots record every new observation per provider
+  and symbol: a changed price or a newer provider timestamp. Snapshots made from closed
+  one-minute provider bars carry `"kind": "minute_bar"` in `raw_payload`. Quote history
+  (`/quotes/<provider>/<symbol>/history?kind=quotes|bars`) returns one kind at a time, and the
+  quote panel switches between them when the pair has bars.
 
 ## Scope and simplifications
 
@@ -129,7 +132,10 @@ Execution is simulated from stored quotes or model prices. Contracts use fixed `
 calendar aging, automatic expiry and contract versioning are outside the current scope.
 IRS pricing uses one curve for discounting and projection. European options default to
 Black–Scholes; the same contract can be valued with intrinsic payoff instead. Quote history
-contains observations collected by this app, without vendor backfill.
+contains observations collected by this app. `POST /quotes/<provider>/<symbol>/bars/ensure?count=N`
+(N from 1 to 5,000, one provider credit) adds the last N closed one-minute bars of a symbol watched
+through a provider with minute bars (Twelve Data); only minutes the pair does not yet hold as bars
+are added, and the quote board is left unchanged. Other providers answer 409.
 Valuation history follows a trade's current book after reassignment. Exact historical replay,
 authentication and broker connectivity are not implemented. A trade action runs in one
 transaction and its response is the result; `client_request_id` makes a repeated open safe.

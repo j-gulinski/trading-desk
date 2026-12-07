@@ -1,14 +1,16 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from market_data_service.providers.base import ProviderDataError
 from desk_domain.providers import TWELVE_DATA, quote_grade
-from desk_domain.quotes import as_decimal, build_quote
+from desk_domain.quotes import MINUTE_BAR, as_decimal, build_quote
 from desk_domain.symbols import is_valid_symbol
 
 METAL_BASES = ("XAU", "XAG", "XPT", "XPD")
 US_EQUITY_EXCHANGES = {
     "AMEX", "BATS", "CBOE", "IEX", "NASDAQ", "NYSE", "OTC", "US",
 }
+# time_series labels a bar with the start of its minute
+BAR_LENGTH = timedelta(minutes=1)
 
 
 def _day_value(payload, key):
@@ -54,6 +56,38 @@ def normalize_quote(symbol, asset_class, currency, payload, received_at):
         last=last,
         previous_close=_day_value(payload, "previous_close"),
         provider_timestamp=datetime.fromtimestamp(int(quoted_at), tz=timezone.utc),
+    )
+
+
+def normalize_bar(symbol, asset_class, currency, bar, received_at):
+    """One time_series bar as a quote: the close, stamped with the end of its minute."""
+    try:
+        started_at = datetime.strptime(bar["datetime"], "%Y-%m-%d %H:%M:%S")
+        started_at = started_at.replace(tzinfo=timezone.utc)
+        return build_quote(
+            provider=TWELVE_DATA,
+            symbol=symbol,
+            asset_class=asset_class,
+            quote_grade=quote_grade(TWELVE_DATA, asset_class),
+            received_at=received_at,
+            raw_payload={**bar, "kind": MINUTE_BAR},
+            currency=currency,
+            last=bar["close"],
+            provider_timestamp=started_at + BAR_LENGTH,
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise ProviderDataError(TWELVE_DATA, f"invalid bar for {symbol}: {error}") from error
+
+
+def normalize_closed_bars(symbol, asset_class, currency, payload, received_at):
+    """Bars whose minute has ended by received_at, oldest first."""
+    values = payload.get("values") if isinstance(payload, dict) else None
+    if not isinstance(values, list):
+        raise ProviderDataError(TWELVE_DATA, f"no bar data for {symbol}")
+    bars = (normalize_bar(symbol, asset_class, currency, bar, received_at) for bar in values)
+    return sorted(
+        (bar for bar in bars if bar.provider_timestamp <= received_at),
+        key=lambda bar: bar.provider_timestamp,
     )
 
 

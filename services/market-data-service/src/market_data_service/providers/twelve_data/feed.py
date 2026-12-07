@@ -1,7 +1,9 @@
 from desk_domain.providers import TWELVE_DATA
+from desk_runtime.functions import utcnow
 
 from market_data_service.providers.twelve_data.client import TwelveDataClient
 from market_data_service.providers.twelve_data.normalizer import (
+    normalize_closed_bars,
     normalize_quote,
     normalize_search_results,
 )
@@ -18,6 +20,9 @@ from market_data_service.config import (
 )
 from market_data_service.provider_runtime import ProviderRuntime
 from market_data_service.symbol_quote_feed import SymbolQuoteFeed
+
+# one time_series request returns at most this many bars and costs one credit whatever its size
+TIME_SERIES_MAX_BARS = 5000
 
 
 class TwelveDataFeed(SymbolQuoteFeed):
@@ -81,6 +86,31 @@ class TwelveDataFeed(SymbolQuoteFeed):
             interval = self._paced_interval()
             for position, entry in enumerate(chunk, start=start):
                 self.schedule.defer(entry.symbol, interval + round(position * interval / len(due)))
+
+    def minute_bars(self, entry, count):
+        """The last `count` closed one-minute bars as quotes, oldest first; (bars, error, http_status)."""
+        if not self.enabled:
+            return None, f"{self.provider} is disabled: no API key configured", 503
+        unavailable = self.runtime.unavailable()
+        if unavailable is not None:
+            return None, unavailable, 503
+        refusal = self.runtime.acquire()
+        if refusal is not None:
+            return None, refusal, 429
+        provider_symbol = self.client.provider_symbol(entry.symbol, entry.asset_class)
+        # one bar more than asked, because the newest one is usually still open
+        outputsize = min(count + 1, TIME_SERIES_MAX_BARS)
+
+        def fetch():
+            payload = self.client.time_series(provider_symbol, outputsize)
+            return normalize_closed_bars(
+                entry.symbol, entry.asset_class, entry.currency, payload, utcnow(),
+            )
+
+        bars, error = self.runtime.guarded(fetch, "minute_bars_unavailable", symbol=entry.symbol)
+        if bars is None:
+            return None, error, 429 if self.runtime.status() == "RATE_LIMITED" else 502
+        return bars[-count:], None, 200
 
     def search(self, query):
         payload = self._request(

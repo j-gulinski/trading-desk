@@ -6,6 +6,11 @@ from enum import Enum
 from desk_domain.freshness import QuoteGrade, assess
 
 
+# raw_payload["kind"] of a snapshot made from a closed one-minute provider bar; a plain quote
+# of the same provider can carry the same minute-rounded provider_timestamp
+MINUTE_BAR = "minute_bar"
+
+
 class PriceBasis(str, Enum):
     BID_ASK = "BID_ASK"
     LAST = "LAST"
