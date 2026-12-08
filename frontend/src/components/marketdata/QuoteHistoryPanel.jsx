@@ -3,7 +3,6 @@ import SidePanel from '../panel/SidePanel.jsx'
 import StatusPill from '../status/StatusPill.jsx'
 import EmptyState from '../EmptyState.jsx'
 import LoadingSkeleton from '../LoadingSkeleton.jsx'
-import FilterChipGroup from '../filters/FilterChipGroup.jsx'
 import { useQuoteHistory } from '../../hooks/useQuoteHistory.js'
 import {
   formatAge,
@@ -119,16 +118,10 @@ function HistoryItem({ point, previous, instrument, reference }) {
 
 const INITIAL_HISTORY_ROWS = 15
 const HISTORY_PAGE_ROWS = 15
-const HISTORY_KINDS = [
-  { value: 'quotes', label: 'Quotes', title: 'Observed quotes', empty: 'No stored quotes for this provider-symbol yet.' },
-  { value: 'bars', label: 'Minute bars', title: 'Minute bars', empty: 'No stored minute bars for this provider-symbol yet.' },
-]
 
 export default function QuoteHistoryPanel({ row, onClose }) {
   const { instrument, state, tickChange, todayChange, providerAgeMs } = row
-  const [kind, setKind] = useState('quotes')
-  const shownKind = HISTORY_KINDS.find((option) => option.value === kind)
-  const history = useQuoteHistory(instrument, kind)
+  const history = useQuoteHistory(instrument)
   const points = normalizeHistory(history.rows)
   const symbol = formatMarketSymbol(instrument)
   const currentTone = directionOf(tickChange.delta)
@@ -146,9 +139,6 @@ export default function QuoteHistoryPanel({ row, onClose }) {
   const [visibleRows, setVisibleRows] = useState(INITIAL_HISTORY_ROWS)
   useEffect(() => {
     setVisibleRows(INITIAL_HISTORY_ROWS)
-  }, [instrument.provider, instrument.symbol, kind])
-  useEffect(() => {
-    setKind('quotes')
   }, [instrument.provider, instrument.symbol])
   const visiblePoints = points.slice(0, visibleRows)
 
@@ -235,28 +225,20 @@ export default function QuoteHistoryPanel({ row, onClose }) {
       <section className="quote-history__observations" aria-labelledby="observed-history-title">
         <header className="quote-history__section-head">
           <div>
-            <h3 id="observed-history-title">{shownKind.title}</h3>
+            <h3 id="observed-history-title">Observed quotes</h3>
             <p>Newest first · showing {Math.min(visibleRows, points.length)} of {points.length}</p>
           </div>
-          {(history.hasBars || kind === 'bars') && (
-            <FilterChipGroup
-              ariaLabel="History shown"
-              options={HISTORY_KINDS}
-              value={kind}
-              onChange={(value) => value && setKind(value)}
-            />
-          )}
         </header>
 
         <div
           className="quote-history__tape"
           tabIndex={0}
-          aria-label={shownKind.title}
+          aria-label="Observed quotes"
         >
           {history.loading ? (
-            <LoadingSkeleton variant="panel" label={`Loading ${shownKind.title.toLowerCase()}`} />
+            <LoadingSkeleton variant="panel" label="Loading observed quotes" />
           ) : points.length === 0 ? (
-            <EmptyState message={shownKind.empty} />
+            <EmptyState message="No stored quotes for this provider-symbol yet." />
           ) : (
             <ol className="quote-history__ticks">
               {visiblePoints.map((point, index) => (

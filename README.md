@@ -121,10 +121,13 @@ execution value, the total and its key assumptions above a compact price-source 
   mutating a terms bag. The blotter still receives one merged JSON object.
 - `valuations` stores calculated values, P&L and calculation context. Book and instrument
   identity come from the trade. Quote snapshots record every new observation per provider
-  and symbol: a changed price or a newer provider timestamp. Snapshots made from closed
-  one-minute provider bars carry `"kind": "minute_bar"` in `raw_payload`. Quote history
-  (`/quotes/<provider>/<symbol>/history?kind=quotes|bars`) returns one kind at a time, and the
-  quote panel switches between them when the pair has bars.
+  and symbol: a changed price or a newer provider timestamp, never the same observation
+  twice. A Twelve Data quote is the close of a finished one-minute bar from `time_series`,
+  stamped with the end of its minute, because its `/quote` can report a new minute with the
+  previous minute's price; each poll stores and publishes every minute since the last stored
+  one, so the board, quote history and the stream carry the same minute closes. Its market
+  state comes from `market_state`, read again when a market opens or closes, and its previous
+  close is the last minute of the previous trading day in quote history.
 
 ## Scope and simplifications
 
@@ -134,8 +137,9 @@ IRS pricing uses one curve for discounting and projection. European options defa
 Black–Scholes; the same contract can be valued with intrinsic payoff instead. Quote history
 contains observations collected by this app. `POST /quotes/<provider>/<symbol>/bars/ensure?count=N`
 (N from 1 to 5,000, one provider credit) adds the last N closed one-minute bars of a symbol watched
-through a provider with minute bars (Twelve Data); only minutes the pair does not yet hold as bars
-are added, and the quote board is left unchanged. Other providers answer 409.
+through a provider with minute bars (Twelve Data) to quote history; only minutes the pair does not
+hold yet are added, and the quote board and the stream are left unchanged. Other providers
+answer 409.
 Valuation history follows a trade's current book after reassignment. Exact historical replay,
 authentication and broker connectivity are not implemented. A trade action runs in one
 transaction and its response is the result; `client_request_id` makes a repeated open safe.

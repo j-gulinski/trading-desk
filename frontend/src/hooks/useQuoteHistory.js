@@ -5,7 +5,6 @@ import { endpoints } from '../services/endpoints.js'
 const EMPTY = {
   key: null,
   rows: [],
-  hasBars: false,
   loading: false,
   error: null,
 }
@@ -14,9 +13,9 @@ function messageOf(error) {
   return error?.body?.error ?? error?.message ?? 'Could not load quote history'
 }
 
-export function useQuoteHistory(instrument, kind = 'quotes') {
+export function useQuoteHistory(instrument) {
   const [state, setState] = useState(EMPTY)
-  const key = instrument?.id ? `${instrument.id}|${kind}` : null
+  const key = instrument?.id ?? null
   const provider = instrument?.provider ?? null
   const symbol = instrument?.symbol ?? null
   const includeRaw = instrument?.grade === 'REFERENCE'
@@ -37,7 +36,7 @@ export function useQuoteHistory(instrument, kind = 'quotes') {
         : { ...EMPTY, key, loading: true },
     )
 
-    apiGet(endpoints.marketData.quoteHistory(provider, symbol, 60, includeRaw, kind), {
+    apiGet(endpoints.marketData.quoteHistory(provider, symbol, 60, includeRaw), {
       signal: controller.signal,
     })
       .then((payload) => {
@@ -45,7 +44,6 @@ export function useQuoteHistory(instrument, kind = 'quotes') {
         setState({
           key,
           rows: Array.isArray(payload?.rows) ? payload.rows : [],
-          hasBars: payload?.has_bars === true,
           loading: false,
           error: null,
         })
@@ -61,7 +59,7 @@ export function useQuoteHistory(instrument, kind = 'quotes') {
       })
 
     return () => controller.abort()
-  }, [key, provider, symbol, priceVersion, includeRaw, kind])
+  }, [key, provider, symbol, priceVersion, includeRaw])
 
   if (state.key !== key) {
     return { ...EMPTY, key, loading: key != null }

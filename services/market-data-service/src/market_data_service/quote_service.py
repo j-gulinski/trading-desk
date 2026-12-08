@@ -8,12 +8,10 @@ from desk_runtime.logging_config import get_logger
 log = get_logger(SERVICE_NAME)
 
 
-def get_quote_history(provider, symbol, limit, include_raw=False, kind="quotes"):
+def get_quote_history(provider, symbol, limit, include_raw=False):
     if provider not in feeds.WIRED_PROVIDERS:
         return None, f"unknown or unwired provider: {provider}", 404
-    if kind not in quote_store.HISTORY_KINDS:
-        return None, f"kind must be one of: {', '.join(quote_store.HISTORY_KINDS)}", 400
-    return quote_store.quote_history(provider, symbol, limit, include_raw, kind), None, 200
+    return quote_store.quote_history(provider, symbol, limit, include_raw), None, 200
 
 
 def ensure_minute_bars(provider, symbol, count):

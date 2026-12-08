@@ -75,7 +75,6 @@ def get_quote_history(provider, symbol):
         return json_error(f"limit must be between 1 and {QUOTE_HISTORY_MAX_LIMIT}", 400)
     history, error, status = quote_service.get_quote_history(
         provider.strip().upper(), symbol.strip().upper(), limit, query_flag("raw"),
-        query_text("kind", "quotes").lower(),
     )
     if error is not None:
         return json_error(error, status)
