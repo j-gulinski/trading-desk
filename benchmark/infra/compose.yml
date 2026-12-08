@@ -55,7 +55,7 @@ services:
 
   bottle-wsgiref:
     <<: *server
-    command: ["python", "-c", "from desk_runtime.service_runtime import ThreadedServer; from sample_wsgi.app import app; app.run(host='0.0.0.0', port=8000, server=ThreadedServer)"]
+    command: ["python", "-c", "from sample_wsgi.wsgiref_server import ThreadedServer; from sample_wsgi.app import app; app.run(host='0.0.0.0', port=8000, server=ThreadedServer)"]
 
   bottle-threads-256:
     <<: *server
@@ -68,6 +68,22 @@ services:
   fastapi-sync:
     <<: *server
     command: uvicorn sample_asgi.app:sync_app --host 0.0.0.0 --port 8000 --no-access-log
+
+  stub-core:
+    <<: *bench
+    profiles: [core]
+    cpuset: "3,6"
+    command: uvicorn downstream_stub.app:app --host 0.0.0.0 --port 9000 --workers 4 --no-access-log
+
+  core-gunicorn:
+    <<: *server
+    profiles: [core]
+    command: gunicorn -w 1 -k gthread --threads ${THREADS:-40} -b 0.0.0.0:8000 core_sample.wsgi_app:app
+
+  core-fastapi:
+    <<: *server
+    profiles: [core]
+    command: uvicorn core_sample.asgi_app:app --host 0.0.0.0 --port 8000 --no-access-log
 
   loadgen:
     <<: *bench

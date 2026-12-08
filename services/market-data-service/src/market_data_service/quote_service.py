@@ -2,6 +2,7 @@ import threading
 
 from market_data_service import feeds, quote_board, quote_store, watchlist
 from market_data_service.config import SERVICE_NAME
+from desk_domain.providers import PROVIDERS, supports_minute_bars
 from desk_runtime.logging_config import get_logger
 
 log = get_logger(SERVICE_NAME)
@@ -11,6 +12,28 @@ def get_quote_history(provider, symbol, limit, include_raw=False):
     if provider not in feeds.WIRED_PROVIDERS:
         return None, f"unknown or unwired provider: {provider}", 404
     return quote_store.quote_history(provider, symbol, limit, include_raw), None, 200
+
+
+def ensure_minute_bars(provider, symbol, count):
+    """Backfills the last `count` closed one-minute bars of a watched pair into quote history."""
+    if provider not in PROVIDERS:
+        return None, f"unknown provider: {provider}", 404
+    if not supports_minute_bars(provider):
+        return None, f"{provider} does not serve one-minute bars", 409
+    entry = quote_board.active_entry(symbol)
+    if entry is None or provider not in entry.watched_by:
+        quote_board.reload()
+        entry = quote_board.active_entry(symbol)
+    if entry is None or provider not in entry.watched_by:
+        return None, f"{symbol} is not on the {provider} watchlist", 404
+    bars, error, status = feeds.QUOTE_FEEDS[provider].minute_bars(entry, count)
+    if error is not None:
+        log.warning("minute_bars_rejected", provider=provider, symbol=symbol, reason=error)
+        return None, error, status
+    stored = quote_store.store_history(bars)
+    log.info("minute_bars_ensured", provider=provider, symbol=symbol, requested=count,
+             added=stored["added"])
+    return {"provider": provider, "symbol": symbol, "requested": count, **stored}, None, 200
 
 
 def list_watchlist():

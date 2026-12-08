@@ -59,14 +59,23 @@ class TwelveDataClient(ProviderClient):
                 )
         super()._raise_for_status(error, body)
 
-    def quotes(self, provider_symbols):
-        payload = self.get("/quote", {"symbol": ",".join(provider_symbols)})
+    def time_series(self, provider_symbols, outputsize):
+        """One-minute bars of each symbol, newest first; several symbols answer keyed by symbol."""
+        payload = self.get("/time_series", {
+            "symbol": ",".join(provider_symbols),
+            "interval": "1min",
+            "outputsize": outputsize,
+            "timezone": "UTC",
+        })
         if len(provider_symbols) > 1 and isinstance(payload, dict):
-            for quote in payload.values():
-                if isinstance(quote, dict) and quote.get("status") == "error":
-                    message = str(quote.get("message") or "quote unavailable")
-                    quote["message"] = _data_error_detail(message)
+            for series in payload.values():
+                if isinstance(series, dict) and series.get("status") == "error":
+                    message = str(series.get("message") or "bars unavailable")
+                    series["message"] = _data_error_detail(message)
         return payload
+
+    def market_state(self):
+        return self.get("/market_state", {})
 
     def search(self, query):
         return self.get("/symbol_search", {"symbol": query, "outputsize": 30})

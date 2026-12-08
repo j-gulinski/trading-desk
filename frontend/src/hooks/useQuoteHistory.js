@@ -10,7 +10,7 @@ const EMPTY = {
 }
 
 function messageOf(error) {
-  return error?.body?.error ?? error?.message ?? 'Could not load observed quote changes'
+  return error?.body?.error ?? error?.message ?? 'Could not load quote history'
 }
 
 export function useQuoteHistory(instrument) {

@@ -225,7 +225,7 @@ export default function QuoteHistoryPanel({ row, onClose }) {
       <section className="quote-history__observations" aria-labelledby="observed-history-title">
         <header className="quote-history__section-head">
           <div>
-            <h3 id="observed-history-title">Observed price changes</h3>
+            <h3 id="observed-history-title">Observed quotes</h3>
             <p>Newest first · showing {Math.min(visibleRows, points.length)} of {points.length}</p>
           </div>
         </header>
@@ -233,12 +233,12 @@ export default function QuoteHistoryPanel({ row, onClose }) {
         <div
           className="quote-history__tape"
           tabIndex={0}
-          aria-label="Observed quote changes"
+          aria-label="Observed quotes"
         >
           {history.loading ? (
-            <LoadingSkeleton variant="panel" label="Loading observed quote changes" />
+            <LoadingSkeleton variant="panel" label="Loading observed quotes" />
           ) : points.length === 0 ? (
-            <EmptyState message="No stored price changes for this provider-symbol yet." />
+            <EmptyState message="No stored quotes for this provider-symbol yet." />
           ) : (
             <ol className="quote-history__ticks">
               {visiblePoints.map((point, index) => (

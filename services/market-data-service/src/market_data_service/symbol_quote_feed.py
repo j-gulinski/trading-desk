@@ -55,6 +55,10 @@ class SymbolQuoteFeed(ABC):
     def normalize(self, entry, payload, received_at):
         """The desk quote in one provider payload."""
 
+    def normalize_all(self, entry, payload, received_at):
+        """Every new desk quote in one provider payload, oldest first."""
+        return [self.normalize(entry, payload, received_at)]
+
     @abstractmethod
     def cadence_seconds(self, entry):
         """Seconds until a polled symbol is due again."""
@@ -129,8 +133,8 @@ class SymbolQuoteFeed(ABC):
         ticks, errors = {}, {}
         for entry in entries:
             try:
-                quote = self.normalize(entry, payloads.get(entry.symbol), received_at)
-                ticks[entry.symbol] = quote_board.store_and_publish(quote, self.classifier(entry))
+                for quote in self.normalize_all(entry, payloads.get(entry.symbol), received_at):
+                    ticks[entry.symbol] = quote_board.store_and_publish(quote, self.classifier(entry))
             except ProviderDataError as error:
                 errors[entry.symbol] = error.detail
             except (ArithmeticError, TypeError, ValueError) as error:
