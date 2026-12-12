@@ -86,6 +86,37 @@ sequenceDiagram
   and open amounts use the latest official conversion rates. A missing conversion resets the
   affected book and portfolio windows. A restart also requires fresh observations.
 
+## Provider inputs
+
+Only [Market Data](../services/market-data-service/src/market_data_service/providers) calls providers.
+Get keys from the corresponding developer accounts and put them in the local `.env`.
+The adapters retain provider and observation time separately from the time of receipt.
+A provider error or exhausted budget can delay an update. A position keeps its original source.
+
+| Adapter | Inputs used |
+|---|---|
+| Finnhub | JSON `/quote` for last price and previous close, `/search` and `/stock/market-status` for US listings |
+| Twelve Data | JSON `/time_series` for completed one-minute bars stamped at minute end, `/market_state`, `/symbol_search` |
+| NBP | JSON `/exchangerates/tables/a` for PLN per currency and `/cenyzlota` for gold |
+| ECB | CSV `/data/EXR/D.<currencies>.EUR.SP00.A` for EUR fixings, `/data/YC/B.U2.EUR.4F.<dataset>.SV_C_YM.<tenors>` for EUR curves |
+| FRED | JSON `/series/observations` for [DGS1MO through DGS30](../services/market-data-service/src/market_data_service/providers/fred/curves.py) mapped to Treasury tenors |
+| EIOPA | Published risk-free term structure files for discount curves |
+
+Curve points store percentages. Models interpolate decimal zero rates with flat ends. This is a
+simplified curve model. A bond discounts coupons and principal, with the displayed quote per 100
+of face. A swap discounts fixed and projected floating legs and takes their directional difference.
+European options use Black–Scholes and intrinsic payoff at expiry. Position value scales the
+unit mark by quantity and multiplier. P&L scales the change from entry by signed quantity and
+multiplier. Closing substitutes the execution price for the live mark and realizes the result.
+
+## Browser state
+
+Market Data and pricing hooks buffer SSE updates during snapshot loads. React context shares
+the current board and positions across views. Trade events refresh the blotter and settle
+pending tickets, with a status read as fallback. Books and portfolio totals use HTTP snapshots.
+Table preferences and reporting currency persist in browser local storage. System Overview,
+Trade Actions and Logs expose service health, order audit and operational messages.
+
 ## Limits
 
 Local simulation has no authentication, durable intake queue, exchange matching or settlement.

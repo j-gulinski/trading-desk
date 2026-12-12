@@ -32,10 +32,20 @@ Availability depends on the provider, subscription and market hours. Run Compose
 `docker compose down` stops the stack and keeps the database. The unauthenticated gateway
 binds to loopback. Use a separate Compose project and volume for experiments.
 
+## Simulation rules
+
+- A 202 accepts work into memory. A restart can lose pending orders. Check status and reuse the
+  same `client_request_id` for retries. Each committed result is recoverable by key.
+- Opening requires an eligible price. Missing, stale or end-of-day spot quotes block entry.
+  A still-valid market-closed quote is allowed for simulation. A stale curve needs confirmation.
+  A close can use an older price, never a missing one. Provider freshness cannot certify an open venue.
+- Risk compares changes in USD P&L with Finnhub SPY as a broad US equity proxy.
+  It is an illustrative benchmark for a mixed portfolio. Other reporting currencies affect display.
+
 ## Explore the code
 
-- [Architecture and recovery](docs/architecture.md) · [Database diagram](docs/data-model.md)
-- [HTTP and event contracts](docs/api.md) · [Development and troubleshooting](docs/development.md)
+- [Architecture, pricing and recovery](docs/architecture.md) · [Database diagram](docs/data-model.md)
+- [Provider inputs](docs/architecture.md#provider-inputs) · [HTTP and event contracts](docs/api.md) · [Development and troubleshooting](docs/development.md)
 
 Six Bottle services share PostgreSQL. React receives updates over server-sent events.
 The [indicator package](services/strategy-service/src/strategy_service/indicators) has tests
