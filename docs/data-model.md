@@ -122,7 +122,7 @@ A request writes synchronously. The order worker runs after intake. Background w
   their own transaction; provider status, Pricing, Blotter and Monitoring entries go through
   audit writers. Indexed on `entity_id`, and on `created_at` for `WARNING`, `ERROR` and `CRITICAL`.
 - `trade_events`: Committed trade facts. `event_id` is `GENERATED ALWAYS AS IDENTITY`; writers hold an
-  advisory lock from insert to commit, so ids become visible in commit order ([ordering](architecture.md#from-intent-to-a-valued-position)).
+  advisory lock from insert to commit, so ids become visible in commit order ([ordering](architecture.md#2-commands-and-committed-outcomes)).
   A partial index on `client_request_id` serves the order status read.
 
 ## Other columns

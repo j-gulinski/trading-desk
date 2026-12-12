@@ -1,93 +1,121 @@
-# Architecture
+# How the desk fits together
 
-The browser connects to one nginx gateway. PostgreSQL stores the trade ledger. Each service
-runs one Gunicorn process with a threaded Bottle worker, so its queues, caches and stream
-subscribers share one address space.
+**Market Data owns observations. Trade Action decides what was booked. Pricing decides
+what it is worth.** Blotter combines those answers for readers. Books controls the portfolios
+they belong to. Monitoring reports failures without participating in execution.
 
-```mermaid
-flowchart LR
-    UI[React] <-->|HTTP and SSE| G[nginx]
-    G <--> M[Market Data]
-    G <--> T[Trade Action]
-    G <--> P[Pricing]
-    G <--> B[Blotter]
-    G <--> K[Books]
-    G <--> O[Monitoring]
-    M -->|quotes and curves| P
-    T -->|committed events| P
-    P -->|valuations| B
-    M --> D[(PostgreSQL)]
-    K --> D
-    T --> D
-    P --> D
-    D --> B
-    O -->|probes| D
-```
+React uses one loopback nginx gateway for HTTP and server-sent events (SSE). Inside Compose,
+services connect directly by name. Each runs one threaded Gunicorn worker. They share a
+PostgreSQL database, with explicit [write responsibilities](data-model.md#writers-and-readers).
 
-Arrows show the main data paths. See [table ownership](data-model.md#writers-and-readers) for
-all reads and writes. Books owns book metadata. Blotter joins trades to current and stored values.
-Monitoring probes each service and reads shared logs.
+| Service | Owns | Reads or subscribes to |
+|---|---|---|
+| [Market Data](../services/market-data-service/src/market_data_service/quote_board.py) | Watchlist, provider budgets, quotes and curves | Provider APIs, watched and held instruments, benchmark |
+| [Books](../services/books-service/src/books_service/repository.py) | Book name, asset class and active status | Active trades before deactivation |
+| [Trade Action](../services/trade-action-service/src/trade_action_service/trade_handlers.py) | Order decisions, trade lifecycle and associated audit | Locked books and instruments, stored market inputs |
+| [Pricing](../services/pricing-service/src/pricing_service/valuation_engine.py) | Previews, marks, P&L, final valuations and risk | Market and trade streams, startup snapshot |
+| [Blotter](../services/blotter-service/src/blotter_service/service.py) | Trade lists, details and portfolio totals | Ledger, valuation stream, history and FX rates |
+| [Monitoring](../services/monitoring-service/src/monitoring_service) | Health and diagnostics | HTTP probes, metrics, shared logs and audit rows |
 
-## From intent to a valued position
+## 1. Market inputs and valuation
 
 ```mermaid
 sequenceDiagram
-    participant UI as Ticket
-    participant T as Trade Action
-    participant DB as PostgreSQL
+    participant F as Providers
+    participant M as Market Data
     participant P as Pricing
-    UI->>P: Preview price and units
-    UI->>T: POST action with key and observed price
-    T-->>UI: 202 received in memory
-    T->>DB: Check prior outcome, book, terms and current inputs
-    alt Checks pass
-        T->>DB: Commit trade, audit and event together
-        T-->>UI: Executed
-        T-->>P: trade_opened via SSE
-        P-->>UI: valuation_update
-        P->>DB: Sample live history in background
-    else Invalid or expired
-        T->>DB: Commit rejection and audit
-        T-->>UI: Rejected with reason
-    end
+    participant R as Blotter and UI
+    M->>F: Poll within the provider budget
+    F-->>M: Observations with source time
+    M-->>P: market_tick or curve_tick
+    P->>P: Revalue affected positions
+    P-->>R: valuation_update
 ```
 
-1. [Intake and worker](../services/trade-action-service/src/trade_action_service/worker.py)
-   use a bounded FIFO and one consumer. A request waits behind earlier work, including database
-   waits. Each order has its own transaction. A savepoint rolls back tentative changes if an
-   open or close expires during validation or a write. The age check ends after the write,
-   before the outcome is committed. A blocked commit can still finish later.
-2. A crash before commit can lose a received order. Query its status and retry the **same**
-   intent with the **same** key. The worker checks the first committed outcome on every attempt.
-   This assumes one consumer. An indexed event key alone cannot serialize multiple replicas.
-3. [The event log](../libs/desk-runtime/src/desk_runtime/event_log.py) serializes appends with a
-   transaction advisory lock so a later ID cannot commit ahead of an earlier one. Gaps are safe.
-   Books uses this path for renames. The relay publishes committed rows in ID order.
-4. [Pricing](../services/pricing-service/src/pricing_service/repository.py) takes the offset,
-   active positions, book names and realized totals in one repeatable-read transaction. It also
-   finishes outstanding closes. Then it consumes subsequent events. A disconnect replays events after the
-   last applied offset. A handler failure triggers a fresh snapshot before reconnecting.
+Arrows show data direction over already open streams. React also listens to Market Data.
+Pricing routes quotes by **provider and symbol**, curves by name. Each position retains
+its original source. Switching a ticket's source changes future requests only.
 
-## Prices, history and risk
+Spot publication can precede the background database write. A burst can coalesce and a
+crash can lose unwritten ticks. Curves are stored before publication. A [preview](../services/pricing-service/src/pricing_service/preview.py)
+reads Pricing's cache. An expected revision mismatch returns 409 and the UI retries.
+The displayed price is indicative until execution.
 
-- Market Data polls one schedule per enabled provider. Quotes reach subscribers before the
-  background writer flushes the latest pending observation per pair. A burst can coalesce and a
-  crash can lose unwritten ticks. Trade Action rechecks persisted inputs, so its execution price
-  can differ from a preview. Curves are persisted before publication.
-- Preview and execution build model contracts with the [same field and curve rules](../libs/desk-domain/src/desk_domain/term_schemas.py).
-  At open, Trade Action locks the listed symbol or the option’s underlying. It records the
-  contract on the instrument and stores model inputs and execution evidence on the trade.
-  Closing reads that contract and uses the opposite side for a quoted position.
-- Pricing routes each quote or curve to affected trades. [Numerical models](../libs/desk-pricing/src/desk_pricing)
-  have no database, clock or HTTP dependency. The backend computes quantities, model quote units
-  and P&L. For a long spot position, P&L equals quantity × (current price − entry price).
-- The live writer samples history, skipping locked, moved or closed positions. A **final**
-  valuation waits for the trade lock. Pricing writes it and marks the trade finalized in the same
-  transaction. Closed history stays in Blotter. Pricing retains realized totals per book and currency.
-- On live benchmark ticks, [book risk](../services/pricing-service/src/pricing_service/book_risk.py)
-  compares changes in USD P&L, scaled by configured capital, with benchmark returns. Both realized
-  and open amounts use the latest official conversion rates. A missing conversion resets the
-  affected book and portfolio windows. A restart also requires fresh observations.
+## 2. Commands and committed outcomes
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant T as Trade Action
+    participant D as PostgreSQL
+    participant P as Pricing
+    C->>T: Command + request key
+    T-->>C: 202 received in memory
+    T->>D: Check prior outcome and current state
+    T->>D: Commit decision, changes and audit together
+    T-->>C: Outcome via SSE or status lookup
+    T-->>P: Committed event via trade stream
+```
+
+One [FIFO worker](../services/trade-action-service/src/trade_action_service/worker.py)
+processes orders serially. Trade Action uses [shared domain rules](../libs/desk-domain/src/desk_domain/term_schemas.py)
+and persisted inputs. It can decide without a synchronous call to Pricing or Books.
+The API validates request shape. The worker rechecks eligibility, age and price tolerance.
+A business rejection records a reason with no position change.
+
+The [event log](../libs/desk-runtime/src/desk_runtime/event_log.py) also carries book renames
+from Books. A transaction lock orders appends across writers. The relay publishes committed
+rows in ID order. A lost response can be reconciled by request key. See [retry semantics](api.md#submit-and-reconcile-an-order).
+
+## 3. Final values and history
+
+```mermaid
+sequenceDiagram
+    participant T as Trade Action
+    participant P as Pricing
+    participant D as PostgreSQL
+    participant B as Blotter
+    T-->>P: trade_closed after commit
+    P->>D: Lock trade and commit final valuation
+    P-->>B: Final update retires the live value
+    B->>D: Read closed positions and history
+    D-->>B: Stored results
+```
+
+Closing and final valuation are **two commits**. A closed position can briefly await its
+realized result. The [live writer](../services/pricing-service/src/pricing_service/repository.py)
+samples active trades, skipping locked, moved or closed rows. The final writer waits for the
+lock and commits the valuation and completion marker together. Blotter prefers its live cache
+for active trades and falls back to stored rows. Closed positions use stored results.
+The browser gives a final valuation priority over older live messages.
+
+## Recovery by stream
+
+| If a connection drops | Consumer action | What survives |
+|---|---|---|
+| Market Data → Pricing | Open SSE, get a snapshot, apply newer IDs within its stream, revalue active trades | Latest available state. Intermediate ticks can be lost. |
+| Trade Action → Pricing | Resume after the last applied event ID. On startup or a handler failure, [rebuild](../services/pricing-service/src/pricing_service/trade_stream_client.py) from a consistent database snapshot, finish pending closes and replay later events. | Committed decisions. Pending in-memory work can disappear. |
+| Pricing → Blotter | Subscribe and [reload active values](../services/blotter-service/src/blotter_service/pricing_service_client.py) | Sampled history and final results in PostgreSQL. Risk windows warm up again after a Pricing restart. |
+
+Only the trade stream supports replay. [HTTP and SSE contracts](api.md) list event names,
+reconnect parameters and status codes.
+
+## Pricing conventions
+
+[Pure models](../libs/desk-pricing/src/desk_pricing) take explicit inputs. Spot execution uses
+ask for buys and bid for sells when available, otherwise mid. A last-only feed supplies last
+as mid. Bonds display price per 100 face. Swaps show net present value by fixed-leg direction.
+European option premiums are per share. The ticket defaults to one share per contract and
+allows an explicit multiplier. Black–Scholes uses the displayed volatility and discount
+curve. Intrinsic value omits both.
+
+Position value = unit mark × quantity × multiplier. P&L = (mark − entry) × signed quantity ×
+multiplier. Closing replaces the mark with the exit price. Curve rates arrive as percentages
+and models interpolate decimal zero rates with flat ends.
+
+[Book risk](../services/pricing-service/src/pricing_service/book_risk.py) uses live benchmark
+ticks and changes in USD P&L scaled by configured capital. Missing FX conversion resets the
+affected book and portfolio windows. Reporting currency affects presentation.
 
 ## Provider inputs
 
@@ -111,14 +139,6 @@ of face. A swap discounts fixed and projected floating legs and takes their dire
 European options support Black–Scholes and intrinsic value. Position value scales the
 unit mark by quantity and multiplier. P&L scales the change from entry by signed quantity and
 multiplier. Closing substitutes the execution price for the live mark and realizes the result.
-
-## Browser state
-
-Market Data and pricing hooks buffer SSE updates during snapshot loads. React context shares
-the current board and positions across views. Trade events refresh the blotter and settle
-pending tickets, with a status read as fallback. Books and portfolio totals use HTTP snapshots.
-Table preferences and reporting currency persist in browser local storage. System Overview,
-Trade Actions and Logs expose service health, order audit and operational messages.
 
 ## WSGI and ASGI
 
@@ -160,9 +180,14 @@ separately. The transaction benchmark excludes both the queue and the downstream
 
 [Full report and commands](https://github.com/j-gulinski/trading-desk/blob/804ba0f770bbff60b66e18eb8d1e9fe3dc2f551e/docs/report.md) · [Decision criteria](https://github.com/j-gulinski/trading-desk/blob/804ba0f770bbff60b66e18eb8d1e9fe3dc2f551e/docs/decision_criteria.md) · [Thread results](https://github.com/j-gulinski/trading-desk/blob/804ba0f770bbff60b66e18eb8d1e9fe3dc2f551e/benchmark/results/threads-check/summary.md) · [Core results and ranges](https://github.com/j-gulinski/trading-desk/blob/804ba0f770bbff60b66e18eb8d1e9fe3dc2f551e/benchmark/results/core/summary.md)
 
-## Limits
+## What would change before real execution?
 
-Local simulation has no authentication, durable intake queue, exchange matching or settlement.
-A slow order can block the queue. Each open SSE connection occupies a thread and HTTP/1.1 browsers
-limit concurrent connections per origin. Measure queue age, time to first valuation and reconnects
-before changing the server model. More worker processes would split the live state.
+| Current assumption | Consequence | Change before relying on it |
+|---|---|---|
+| A local price check decides execution | No external fills, partial fills, settlement or margin | Separate order state from fills. Book confirmed fills and reconcile with the venue. |
+| One consumer and an in-memory queue | Restart can lose accepted work. A slow command blocks the next. | Persist acceptance with a unique request key before acknowledging it. Bound retries and recovery time. |
+| One process per service and shared tables | More processes would split live caches. Schema changes affect readers. | Define ownership, permissions and replay boundaries before adding replicas. Test recovery under load. |
+| Loopback access and simulated market hours policy | No user permissions or pre-trade exposure limits | Require authenticated, authorized commands, enforce limits and retain attributable audit records. |
+
+A broker, additional replicas and a new web framework each solve different problems.
+Measure queue age, end-to-end valuation latency and stream reconnects before changing capacity.

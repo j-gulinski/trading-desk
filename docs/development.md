@@ -11,7 +11,7 @@ docker compose -p desk-demo down
 ```
 
 The smoke check reads readiness, metrics, three streams and a few response shapes. It sends
-no trade. To verify a write, follow [one trade](../README.md#follow-one-trade) in a demo project.
+no trade. To verify a write, use the [local walkthrough](../README.md#read-the-system) in a demo project.
 
 ## Run checks locally
 

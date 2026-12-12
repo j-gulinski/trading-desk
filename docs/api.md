@@ -10,6 +10,11 @@ Use `GET /trade-action/instruments/term-schemas` to build a ticket. It lists ava
 contract fields and curves. Preview with `POST /pricing/price` using a symbol or model terms,
 provider, side and quantity. A revision mismatch returns 409. Refresh the preview before submitting.
 
+Use `price` for `client_seen_price`. Display `quoted_price` for the instrument convention
+(e.g. per 100 face for a bond) and `position_value` for the whole amount. For equity
+options, `price` is the premium per share, `quantity` counts contracts and `terms.multiplier`
+is shares per contract. The terminal order response includes `result.executed_price` on open.
+
 `POST /trade-action/trade-actions` takes a new `client_request_id` (1–128 characters) per intent.
 Replace the placeholders with a matching book, a unique key and a price from a fresh preview.
 

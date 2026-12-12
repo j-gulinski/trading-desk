@@ -21,13 +21,30 @@ The stack runs without API keys. ECB and NBP supply reference FX, ECB and EIOPA 
 Add `TWELVE_DATA_API_KEY` for FX, `FINNHUB_API_KEY` for equities or `FRED_API_KEY` for US rates.
 Availability depends on the provider, subscription and market hours. Run Compose again after edits.
 
-## Follow one trade
+## Read the system
 
-1. With Twelve Data enabled, add EURUSD in **Market Data** and wait for a live quote.
-2. Create an FX book in **Books**. In **New trade**, check the provider, units and price.
-3. Submit the simulated trade. A queued order can still be rejected. Check **Trade Actions**.
-4. In **Trades & PnL**, select **Open**, inspect the valuation and close the trade.
-   Look under **Closed** for the realized result, valuation history and audit trail.
+Six Bottle services share PostgreSQL. The arrows below follow information across the desk.
+React uses a single nginx gateway for HTTP and event streams.
+
+```mermaid
+flowchart LR
+    M[Market Data] -->|Quotes and curves| P[Pricing]
+    T[Trade Action] -->|Committed events| P
+    P -->|Valuations| B[Blotter]
+    K[Books] -->|Book metadata| D[(PostgreSQL)]
+    T -->|Trade ledger| D
+    D -->|Positions and history| B
+    D -.->|Audit| O[Monitoring]
+```
+
+Monitoring also probes service health. The [architecture guide](docs/architecture.md)
+shows which paths run in memory, which wait for a commit and how each stream recovers.
+
+[Market inputs](docs/architecture.md#1-market-inputs-and-valuation) · [Order decisions](docs/architecture.md#2-commands-and-committed-outcomes) · [Final values](docs/architecture.md#3-final-values-and-history) · [Recovery](docs/architecture.md#recovery-by-stream)
+
+To explore without keys, check **System Overview** and the available curves in **Market Data**.
+Create a bond book in **Books** and use **New trade** once a compatible curve is available.
+Inspect order status in **Trade Actions** and the position, history and audit in **Trades & PnL**.
 
 `docker compose down` stops the stack and keeps the database. The unauthenticated gateway
 binds to loopback. Use a separate Compose project and volume for experiments.
@@ -39,15 +56,17 @@ binds to loopback. Use a separate Compose project and volume for experiments.
 - Opening requires an eligible price. Missing, stale or end-of-day spot quotes block entry.
   A still-valid market-closed quote is allowed for simulation. A stale curve needs confirmation.
   A close can use an older price, never a missing one. Provider freshness cannot certify an open venue.
+- P&L uses the price change times signed quantity and contract multiplier. Buys are positive,
+  sells negative. A close uses the exit price and realizes the result.
 - Risk compares changes in USD P&L with Finnhub SPY as a broad US equity proxy.
   It is an illustrative benchmark for a mixed portfolio. Other reporting currencies affect display.
 
 ## Explore the code
 
-- [Architecture, pricing and recovery](docs/architecture.md) · [Database diagram](docs/data-model.md)
+- [Pricing conventions](docs/architecture.md#pricing-conventions) · [Database diagram](docs/data-model.md)
 - [WSGI and ASGI measurements and server choice](docs/architecture.md#wsgi-and-asgi)
 - [Provider inputs](docs/architecture.md#provider-inputs) · [HTTP and event contracts](docs/api.md) · [Development and troubleshooting](docs/development.md)
 
-Six Bottle services share PostgreSQL. React receives updates over server-sent events.
+React receives updates over server-sent events.
 The [indicator package](services/strategy-service/src/strategy_service/indicators) has tests
 and no running service. There is no automated execution.
