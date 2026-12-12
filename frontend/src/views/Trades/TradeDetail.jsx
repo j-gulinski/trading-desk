@@ -84,8 +84,7 @@ export default function TradeDetail({ row, bookNames, instruments, onClose }) {
       lastUpdated={detail.lastUpdated}
       onClose={onClose}
       onCloseTrade={closeTrade}
-      closeReference={closeReference}
-      closeReferenceLabel={modelPriced ? 'Current model value' : `${closingSide} quote`}
+      closeReference={modelPriced ? row.valuation?.quotedPrice : closeReference}
       canClose={canClose}
       closing={closing}
       closeNote={closeNote}

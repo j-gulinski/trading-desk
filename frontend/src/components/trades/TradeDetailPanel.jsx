@@ -143,8 +143,7 @@ function CloseTradeControl({
   closing,
   closeNote,
   indicativeValue,
-  closeReference,
-  closeReferenceLabel,
+  referenceText,
   currency,
   source,
   valuationTimeMs,
@@ -176,22 +175,18 @@ function CloseTradeControl({
       {closeNote && <span className="trade-detail__close-trade-error">{closeNote}</span>}
       {confirming ? (
         <span className="trade-detail__close-confirmation" role="dialog" aria-label="Confirm trade close">
-          <span className="trade-detail__close-confirmation-title">Close at current market?</span>
+          <span className="trade-detail__close-confirmation-title">Close entire position?</span>
           <strong className="trade-detail__close-value">
             {Number.isFinite(indicativeValue)
-              ? `${formatAmount(indicativeValue)} ${currency ?? ''}`.trim()
+              ? `${formatAmount(indicativeValue, 2)} ${currency ?? ''}`.trim()
               : 'Position value unavailable'}
           </strong>
-          <small>
-            {closeReferenceLabel}: {Number.isFinite(closeReference)
-              ? `${formatAmount(closeReference)} ${currency ?? ''}`.trim()
-              : 'unavailable'}
-          </small>
+          <small>{referenceText}</small>
           <small>
             {source ?? 'Current valuation'}
             {valuationTimeMs != null ? ` · ${formatClockTime(valuationTimeMs)}` : ''}
           </small>
-          <small>Final close value is recomputed from current market data.</small>
+          <small>Indicative position value. The final price may change.</small>
           <span className="trade-detail__close-confirmation-actions">
             <button
               type="button"
@@ -338,7 +333,6 @@ export default function TradeDetailPanel({
   closing,
   closeNote,
   closeReference,
-  closeReferenceLabel,
 }) {
   const [tab, setTab] = useState('details')
 
@@ -361,26 +355,10 @@ export default function TradeDetailPanel({
       subtitle={`${trade.bookName} · ${trade.tradeRef} · ${classLabelOf(trade)}`}
       onClose={onClose}
       headActions={
-        <>
-          <CloseTradeControl
-            canClose={canClose}
-            closing={closing}
-            closeNote={closeNote}
-            indicativeValue={valuation?.fairValue}
-            closeReference={closeReference}
-            closeReferenceLabel={closeReferenceLabel}
-            currency={valuation?.currency ?? trade.currency}
-            source={trade.provider || valuation?.marketDataProvider
-              ? providerLabel(trade.provider ?? valuation.marketDataProvider)
-              : 'Model source unavailable'}
-            valuationTimeMs={valuation?.valuationTimeMs}
-            onCloseTrade={onCloseTrade}
-          />
-          <StatusPill
-            level={VALUATION_STATUS_LEVEL[row.valuationStatus]}
-            label={VALUATION_STATUS_LABEL[row.valuationStatus] ?? row.valuationStatus}
-          />
-        </>
+        <StatusPill
+          level={VALUATION_STATUS_LEVEL[row.valuationStatus]}
+          label={VALUATION_STATUS_LABEL[row.valuationStatus] ?? row.valuationStatus}
+        />
       }
       notice={
         error ? (
@@ -393,11 +371,22 @@ export default function TradeDetailPanel({
         <PanelTabs tabs={tabs} activeId={tab} onSelect={setTab} />
       }
       footer={
-        <span>
-          {lastUpdated == null
-            ? 'Waiting for detail'
-            : `Updated ${formatClockTime(lastUpdated)} local`}
-        </span>
+        <>
+          <span>{lastUpdated == null ? 'Waiting for detail' : `Updated ${formatClockTime(lastUpdated)} local`}</span>
+          <CloseTradeControl
+            canClose={canClose}
+            closing={closing}
+            closeNote={closeNote}
+            indicativeValue={valuation?.fairValue}
+            referenceText={`${valueLabelOf(trade, 'Exit')} · ${tradeValueText(trade, closeReference)}`}
+            currency={valuation?.currency ?? trade.currency}
+            source={trade.provider || valuation?.marketDataProvider
+              ? providerLabel(trade.provider ?? valuation.marketDataProvider)
+              : 'Model valuation'}
+            valuationTimeMs={valuation?.valuationTimeMs}
+            onCloseTrade={onCloseTrade}
+          />
+        </>
       }
     >
       {tab === 'details' && (
@@ -405,7 +394,7 @@ export default function TradeDetailPanel({
           <section className="trade-detail__metrics">
             <Metric
               label="Position value"
-              value={formatAmount(valuation?.fairValue)}
+              value={formatAmount(valuation?.fairValue, 2)}
               note={valuation?.currency ?? trade.currency ?? '—'}
             />
             <Metric

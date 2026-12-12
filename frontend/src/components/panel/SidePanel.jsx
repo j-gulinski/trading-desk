@@ -37,7 +37,7 @@ export default function SidePanel({
     >
       <header className="side-panel__head">
         <div className="side-panel__heading">
-          <span className="side-panel__eyebrow">{eyebrow}</span>
+          {eyebrow && <span className="side-panel__eyebrow">{eyebrow}</span>}
           <h2>{title}</h2>
           {subtitle && <p>{subtitle}</p>}
         </div>

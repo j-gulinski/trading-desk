@@ -43,21 +43,12 @@ export function ticketFieldsOf(schema, terms = {}) {
   return fields
 }
 
-const SIZE_TERM_LABEL = {
-  face_value: 'FACE AMOUNT',
-  notional: 'NOTIONAL',
-}
-
-export function quantityLabelOf(schema, assetClass) {
-  return SIZE_TERM_LABEL[schema?.size_term]
-    ?? (assetClass === 'FX' ? 'NOTIONAL (BASE CURRENCY)' : 'QUANTITY')
-}
-
-export function submitActionOf({ side, valid }) {
-  if (!valid) return 'Submit trade'
-  if (side === 'SELL') return 'Submit sell'
-  if (side === 'BUY') return 'Submit buy'
-  return 'Submit trade'
+export function submitActionOf(side, terms, symbol) {
+  if (terms.direction) return `Open swap · ${irsDirectionLabel(terms.direction)}`
+  const action = side === 'SELL' ? 'Sell' : 'Buy'
+  if (terms.option_type) return `${action} ${terms.underlying_symbol ?? ''} ${terms.option_type.toLowerCase()}`
+  if (terms.face_value) return `${action} bond`
+  return symbol ? `${action} ${symbol}` : 'Submit trade'
 }
 
 function parPositionOf(quotedPrice) {
@@ -69,7 +60,7 @@ function parPositionOf(quotedPrice) {
 
 function positionTotal(preview, currency) {
   return preview?.positionValue != null
-    ? `${formatAmount(preview.positionValue)} ${currency ?? ''}`.trim()
+    ? `${formatAmount(preview.positionValue, 2)} ${currency ?? ''}`.trim()
     : null
 }
 
@@ -116,7 +107,7 @@ function spotValue({ assetClass, side, quote, preview, unitLabel, quantityUnit, 
     label: `${side === 'SELL' ? 'SELL' : 'BUY'} AT`,
     hint: null,
     value: price != null ? formatUnitPrice(price, assetClass) : null,
-    unit: price != null ? unitLabel ?? currency : null,
+    unit: assetClass === 'EQUITY' ? `${currency} per share` : unitLabel ?? currency,
     tone: null,
     pill: quotePill(quote),
     total: positionTotal(preview, currency),
@@ -135,55 +126,32 @@ function spotValue({ assetClass, side, quote, preview, unitLabel, quantityUnit, 
   }
 }
 
-function contractsNote(preview) {
-  if (preview?.positionValue == null) return null
-  return `for ${formatNumber(preview.quantity)} ${preview.quantity === 1 ? 'contract' : 'contracts'}`
-}
-
-function premiumValue({ terms, preview, quote, curve, currency, volatility, now, model }) {
-  const price = preview?.price ?? null
-  const intrinsic = (model ?? terms.model) === 'INTRINSIC'
-  if (intrinsic) {
-    return {
-      label: 'INTRINSIC PREMIUM / CONTRACT',
-      hint: 'Payoff of a one-unit contract from the underlying mid and strike. A call pays max(spot − strike, 0); a put pays max(strike − spot, 0). No volatility or discount curve.',
-      value: price != null ? formatAmount(price, 2) : null,
-      unit: price != null ? currency : null,
-      tone: null,
-      pill: quotePill(quote),
-      total: positionTotal(preview, currency),
-      totalNote: contractsNote(preview),
-      assumptions: [
-        quote?.price != null
-          ? {
-              label: 'Underlying',
-              value: `${terms.underlying_symbol} ${formatAmount(quote.price, 2)} ${quote.currency ?? ''} · ${quoteSourceText(quote, now)}`,
-            }
-          : null,
-        modelTime(preview),
-      ].filter(Boolean),
-    }
-  }
-  const volatilityText = `${formatNumber(volatility * 100)}%`
+function premiumValue({ terms, side, preview, quote, currency, volatility, model }) {
+  const intrinsic = model === 'INTRINSIC'
+  const buy = side === 'BUY'
+  const call = terms.option_type === 'CALL'
+  const action = call ? 'buy' : 'sell'
+  const obligation = call ? 'sell' : 'buy'
+  const description = buy
+    ? `At expiry, you have the right to ${action} at the strike price.`
+    : `If exercised at expiry, you must ${obligation} at the strike price.`
+  const shares = Number(terms.multiplier)
   return {
-    label: 'MODEL PREMIUM / CONTRACT',
-    hint: `Model premium for a one-unit contract using the underlying mid, strike, time, ${volatilityText} volatility and the selected discount curve. Higher rates usually raise calls and reduce puts.`,
-    value: price != null ? formatAmount(price, 2) : null,
-    unit: price != null ? currency : null,
-    tone: null,
+    label: intrinsic ? 'INTRINSIC VALUE / SHARE' : 'MODEL PREMIUM / SHARE',
+    description: terms.option_type ? description : null,
+    value: preview ? formatAmount(preview.price, 4) : null,
+    unit: currency,
     pill: quotePill(quote),
     total: positionTotal(preview, currency),
-    totalNote: contractsNote(preview),
+    totalNote: preview?.quantity != null
+      ? `${formatNumber(preview.quantity)} ${preview.quantity === 1 ? 'contract' : 'contracts'} × ${formatNumber(shares)} ${shares === 1 ? 'share' : 'shares'}`
+      : null,
     assumptions: [
-      { label: 'Volatility', value: `${volatilityText} · fixed model input` },
-      quote?.price != null
-        ? {
-            label: 'Underlying',
-            value: `${terms.underlying_symbol} ${formatAmount(quote.price, 2)} ${quote.currency ?? ''} · ${quoteSourceText(quote, now)}`,
-          }
-        : null,
-      curve ? { label: 'Discount curve', value: curveText(curve) } : null,
-      modelTime(preview),
+      quote?.price != null ? {
+        label: 'Underlying',
+        value: `${terms.underlying_symbol} ${formatAmount(quote.price, 2)} ${currency}`,
+      } : null,
+      intrinsic ? null : { label: 'Volatility', value: `${formatNumber(volatility * 100)}% fixed` },
     ].filter(Boolean),
   }
 }
@@ -194,7 +162,7 @@ function swapValue({ terms, preview, curve, currency }) {
   return {
     label: 'NET PRESENT VALUE',
     hint: `${receiveFixed ? 'Fixed leg less floating leg' : 'Floating leg less fixed leg'} for the stated notional. Higher projected floating rates usually ${receiveFixed ? 'reduce' : 'increase'} this value.`,
-    value: price != null ? formatSignedAmount(price) : null,
+    value: price != null ? formatSignedAmount(price, 2) : null,
     unit: price != null ? currency : null,
     tone: price != null ? directionOf(price) : null,
     pill: curvePill(curve),
@@ -211,10 +179,10 @@ function swapValue({ terms, preview, curve, currency }) {
         ? { label: 'Fair fixed rate', value: `${formatRate(preview.parRate)}%` }
         : null,
       preview != null && Number.isFinite(preview.fixedLegValue)
-        ? { label: 'Fixed leg', value: `${formatAmount(preview.fixedLegValue)} ${currency ?? ''}` }
+        ? { label: 'Fixed leg', value: `${formatAmount(preview.fixedLegValue, 2)} ${currency ?? ''}` }
         : null,
       preview != null && Number.isFinite(preview.floatingLegValue)
-        ? { label: 'Floating leg', value: `${formatAmount(preview.floatingLegValue)} ${currency ?? ''}` }
+        ? { label: 'Floating leg', value: `${formatAmount(preview.floatingLegValue, 2)} ${currency ?? ''}` }
         : null,
       curve ? { label: 'Curve', value: curveText(curve) } : null,
       modelTime(preview),
@@ -228,7 +196,7 @@ function bondValue({ terms, preview, curve, currency }) {
     label: 'PRICE / 100 FACE',
     hint: 'Price normalized to 100 face from the present value of coupons and principal. Higher discount rates reduce it; lower rates raise it.',
     value: quoted != null ? formatAmount(quoted, 2) : null,
-    unit: quoted != null ? `${currency ?? ''} / 100 face`.trim() : null,
+    unit: currency,
     tone: null,
     pill: curvePill(curve),
     total: positionTotal(preview, currency),
@@ -247,7 +215,7 @@ function modelValue({ preview, curve, currency }) {
   return {
     label: 'MODEL VALUE',
     hint: null,
-    value: price != null ? formatSignedAmount(price) : null,
+    value: price != null ? formatSignedAmount(price, 2) : null,
     unit: price != null ? currency : null,
     tone: null,
     pill: curvePill(curve),
@@ -281,7 +249,7 @@ export function ackSummaryOf({ schema, side, quantity, symbol, terms, currency }
     return `${side} · ${currency} bond · face ${formatNumber(Number(terms.face_value))}`
   }
   if (kind === 'premium') {
-    return `${side} ${formatNumber(quantity)} × ${terms.underlying_symbol} ${terms.option_type?.toLowerCase()} option`
+    return `${side} ${formatNumber(quantity)} × ${terms.underlying_symbol} ${terms.option_type} · strike ${terms.strike} ${currency} · ${terms.multiplier} shares/contract`
   }
   return `${side} ${formatNumber(quantity)} × ${symbol}`
 }
@@ -302,51 +270,11 @@ export function quantityErrorOf(schema, quantity) {
   return null
 }
 
-export function ticketErrorsOf({
-  bookId,
-  schema,
-  schemaError,
-  symbol,
-  termsComplete,
-  staleCurves,
-  staleAcknowledged,
-  hasQuoteInstrument,
-  quote,
-  quantity,
-  previewPrice,
-  previewError,
-}) {
-  const errors = {}
-  if (!bookId) errors.book = 'Pick a book.'
-  if (schema == null) {
-    if (bookId) {
-      errors.terms = schemaError
-        ? 'Ticket configuration unavailable.'
-        : 'Ticket configuration unavailable.'
-    }
-    return errors
+export function quoteErrorOf(quote, quotes) {
+  if (quote?.tradeable) return null
+  if (quote?.state === 'STALE' || (!quote && quotes.some((item) => item.state === 'STALE'))) {
+    return 'Quote expired. Wait for a fresh price or choose another live source.'
   }
-  const modelPriced = isCustomTicket(schema)
-  if (!modelPriced && !symbol) errors.instrument = 'Pick an instrument.'
-  if (modelPriced && !termsComplete) errors.terms = 'Fill in every term.'
-  else if (modelPriced && staleCurves.length > 0 && !staleAcknowledged) {
-    errors.terms = 'Acknowledge the stale curve before submitting this trade.'
-  }
-  if (schema.needs_quote && hasQuoteInstrument) {
-    if (quote == null) {
-      errors.provider = modelPriced ? 'Pick a price source for the underlying.' : 'Pick a price source.'
-    } else if (quote.state === 'STALE') {
-      errors.provider = 'This quote is stale. Wait for the provider to update.'
-    } else if (!quote.tradeable) {
-      errors.provider = `${providerLabel(quote.provider)} cannot ${modelPriced ? 'price this contract' : 'fill this trade'} right now.`
-    }
-  }
-  const quantityError = quantityErrorOf(schema, quantity)
-  if (quantityError) errors.quantity = quantityError
-  if (previewPrice == null) {
-    errors.preview = previewError ?? (
-      modelPriced ? 'Waiting for the current model value.' : 'Waiting for the execution price.'
-    )
-  }
-  return errors
+  if (quote) return `${providerLabel(quote.provider)} has no usable price right now.`
+  return 'Waiting for an eligible quote.'
 }

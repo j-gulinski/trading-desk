@@ -11,7 +11,7 @@ export default function TicketValue({
   refreshing,
   placeholder,
   pill,
-  total,
+  description,
   totalNote,
   assumptions,
   error,
@@ -43,12 +43,8 @@ export default function TicketValue({
           <span className="ticket-value__placeholder">{placeholder}</span>
         )}
       </div>
-      {total != null && (
-        <div className="ticket-value__total">
-          <strong>{total}</strong>
-          {totalNote && <span>{totalNote}</span>}
-        </div>
-      )}
+      {totalNote && <span className="ticket-value__size">{totalNote}</span>}
+      {description && <span>{description}</span>}
       {assumptions.length > 0 && (
         <dl className="ticket-value__assumptions">
           {assumptions.map((item) => (

@@ -1,4 +1,4 @@
-import { formatSignedAmount, formatUnitPrice } from './formatting.js'
+import { formatAmount, formatSignedAmount, formatUnitPrice } from './formatting.js'
 
 export function catalogueFieldsOf(data) {
   return {
@@ -29,6 +29,7 @@ export function catalogueAssetClasses(schemas) {
 // value is a quoted price from the backend (per 100 face for bonds).
 export function formatMarkAmount(item, value) {
   if (ticketKindOf(item) === 'swap') return formatSignedAmount(value)
+  if (ticketKindOf(item) === 'premium') return formatAmount(value, 4)
   return formatUnitPrice(value, item.assetClass)
 }
 
@@ -50,7 +51,7 @@ export function valueLabelOf(item, prefix) {
     case 'swap':
       return `${prefix} NPV`
     case 'premium':
-      return `${prefix} premium / contract`
+      return `${prefix} premium / share`
     default:
       return item.assetClass === 'FX' ? `${prefix} rate` : `${prefix} price`
   }
@@ -63,7 +64,7 @@ export function positionValueLabelsOf(item) {
     case 'bond':
       return ['ENTRY / 100', 'CURRENT / 100']
     case 'premium':
-      return ['ENTRY PREMIUM', 'MODEL PREMIUM']
+      return ['ENTRY / SHARE', 'PREMIUM / SHARE']
     default:
       return item.assetClass === 'FX'
         ? ['AVG ENTRY RATE', 'MARK RATE']

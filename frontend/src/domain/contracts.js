@@ -36,6 +36,7 @@ export function instrumentLabelOf(instrument) {
     return [
       underlying,
       optionType,
+      terms.multiplier == null ? null : `×${terms.multiplier}`,
       strike == null ? null : `K ${conciseNumber(strike)}`,
       maturity == null ? null : `${conciseNumber(maturity)}Y`,
     ].filter(Boolean).join(' · ')

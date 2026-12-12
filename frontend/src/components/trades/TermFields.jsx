@@ -13,8 +13,6 @@ import {
 } from '../../config/marketData.js'
 import { formatLongDate, formatRate } from '../../domain/formatting.js'
 
-const CURVE_FIELDS = ['discount_curve']
-
 function choiceLabel(field, value) {
   return field.labels?.[value] ?? value
 }
@@ -193,10 +191,8 @@ function Field({
   currency,
   assetClass,
   onChange,
-  visuallyHideLabel = false,
 }) {
-  const isCurve = CURVE_FIELDS.includes(field.name)
-  const isModel = field.name === 'model'
+  const isCurve = field.choices_source === 'CURVES'
   const swapRate = field.name === 'fixed_rate' && hasTermField(schema, 'floating_rate_index_tenor')
   const fairRate = useCurveHint(
     swapRate && marketCurves?.[values.discount_curve] ? values.discount_curve : null,
@@ -204,14 +200,10 @@ function Field({
     { index_tenor: values.floating_rate_index_tenor },
   )?.par_rate_percent ?? null
   return (
-    <div className={`panel-form__field${isCurve || isModel ? ' panel-form__field--wide' : ''}`}>
+    <div className={`panel-form__field${isCurve ? ' panel-form__field--wide' : ''}`}>
       <label
         id={`term-${field.name}-label`}
-        className={`panel-form__label${visuallyHideLabel ? ' panel-form__label--sr-only' : ''}${
-          CURVE_ROLE_HINTS[field.name] && !visuallyHideLabel
-            ? ' panel-form__label--hinted'
-            : ''
-        }`}
+        className={`panel-form__label${isCurve ? ' panel-form__label--hinted' : ''}`}
         htmlFor={`term-${field.name}`}
         title={CURVE_ROLE_HINTS[field.name]}
       >
@@ -272,70 +264,16 @@ function Field({
   )
 }
 
-export default function TermFields({
-  schema,
-  values,
-  curves,
-  marketCurves,
-  currency,
-  assetClass,
-  onChange,
-  executionFields,
-}) {
-  const fields = ticketFieldsOf(schema, values)
-  const contract = fields.filter((field) => !CURVE_FIELDS.includes(field.name))
-  const curveFields = fields.filter((field) => CURVE_FIELDS.includes(field.name))
-  const compactSingleCurve = curveFields.length === 1
-  const denseTerms = contract.length >= 4
-
+export default function TermFields({ executionFields, ...props }) {
+  const fields = ticketFieldsOf(props.schema, props.values)
+  const render = (field) => <Field key={field.name} field={field} {...props} />
   return (
     <div className="panel-form__model-layout">
-      <div className="panel-form__group panel-form__group--contract">
-        <h3 className="panel-form__group-title">Model contract</h3>
-        <div className={`panel-form__terms${denseTerms ? ' panel-form__terms--dense' : ''}`}>
-          {contract.map((field) => (
-            <Field
-              key={field.name}
-              schema={schema}
-              field={field}
-              values={values}
-              curves={curves}
-              marketCurves={marketCurves}
-              currency={currency}
-              assetClass={assetClass}
-              onChange={onChange}
-            />
-          ))}
-        </div>
+      <div className="panel-form__terms">
+        {fields.filter((field) => field.choices_source !== 'CURVES').map(render)}
       </div>
       {executionFields}
-      {curveFields.length > 0 && (
-        <div className="panel-form__group panel-form__group--curves">
-          <h3 className="panel-form__group-title">
-            {compactSingleCurve ? 'Pricing curve' : 'Curves'}
-          </h3>
-          <div
-            className={`panel-form__terms${
-              curveFields.length > 1 ? ' panel-form__terms--paired-curves' : ''
-            }`}
-          >
-            {curveFields.map((field) => (
-              <Field
-                key={field.name}
-                schema={schema}
-                field={field}
-                values={values}
-                curves={curves}
-                marketCurves={marketCurves}
-                currency={currency}
-                assetClass={assetClass}
-                onChange={onChange}
-                visuallyHideLabel={compactSingleCurve}
-              />
-            ))}
-          </div>
-        </div>
-      )}
+      {fields.filter((field) => field.choices_source === 'CURVES').map(render)}
     </div>
   )
 }

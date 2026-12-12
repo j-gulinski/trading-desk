@@ -242,16 +242,6 @@
   font-size: 11px;
 }
 
-.panel-form__terms {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--sp-3);
-
-  .panel-form__field {
-    min-width: 0;
-  }
-}
-
 .trade-detail__terms {
   display: grid;
   grid-template-columns: 1fr;
