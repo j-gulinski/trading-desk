@@ -1,6 +1,7 @@
-"""Curve interpolation, discount factors, implied forward rates and par rates."""
+"""Zero rates, discount factors and fixed payment schedules."""
 
 import math
+from bisect import bisect_left
 
 CURVE_CONVENTION = {
     "interpolation": "LINEAR_ZERO_RATE",
@@ -19,11 +20,12 @@ def rate_at(tenors, rates, t):
         return rates[0]
     if t >= tenors[-1]:
         return rates[-1]
-    for index in range(1, len(tenors)):
-        if t <= tenors[index]:
-            t0, t1 = tenors[index - 1], tenors[index]
-            r0, r1 = rates[index - 1], rates[index]
-            return r0 + (r1 - r0) * (t - t0) / (t1 - t0)
+    right = bisect_left(tenors, t)
+    if tenors[right] == t:
+        return rates[right]
+    t0, t1 = tenors[right - 1], tenors[right]
+    r0, r1 = rates[right - 1], rates[right]
+    return r0 + (r1 - r0) * (t - t0) / (t1 - t0)
 
 
 def discount_factor(curve, t):
@@ -34,30 +36,31 @@ def discount_factor(curve, t):
     return 1.0 / (1.0 + rate) ** t
 
 
-def forward_rate(curve, t_start, t_end):
-    if t_end <= t_start:
-        return 0.0
-    return discount_factor(curve, t_start) / discount_factor(curve, t_end) - 1.0
+def fixed_leg_factors(curve, maturity, payments_per_year):
+    """PV of one annual unit of coupons and one unit of principal, including a short last period."""
+    annuity = previous = 0.0
+    for period in range(1, math.ceil(maturity * payments_per_year)):
+        end = period / payments_per_year
+        if end >= maturity:
+            break
+        annuity += (end - previous) * discount_factor(curve, end)
+        previous = end
+    discount = discount_factor(curve, maturity)
+    return annuity + (maturity - previous) * discount, discount
+
+
+def par_rate(annuity, discount):
+    """Fixed rate that makes the coupon leg and the principal worth par together."""
+    return (1.0 - discount) / annuity if annuity else None
 
 
 def curve_position(tenors, t):
     """How rate_at reads t: a curve point, between two points, or flat beyond the ends."""
-    if t in tenors:
-        return {"method": "POINT", "tenors": [t]}
     if t < tenors[0]:
         return {"method": "FLAT_BEFORE", "tenors": [tenors[0]]}
     if t > tenors[-1]:
         return {"method": "FLAT_AFTER", "tenors": [tenors[-1]]}
-    right = next(index for index, tenor in enumerate(tenors) if t < tenor)
+    right = bisect_left(tenors, t)
+    if tenors[right] == t:
+        return {"method": "POINT", "tenors": [t]}
     return {"method": "INTERPOLATED", "tenors": [tenors[right - 1], tenors[right]]}
-
-
-def par_rate(curve, maturity, payments_per_year):
-    """Fixed rate that makes a fixed leg worth par: (1 - DF(T)) / sum(accrual * DF(t))."""
-    periods = max(1, math.ceil(maturity * payments_per_year))
-    annuity, previous = 0.0, 0.0
-    for period in range(1, periods + 1):
-        payment_time = min(period / payments_per_year, maturity)
-        annuity += (payment_time - previous) * discount_factor(curve, payment_time)
-        previous = payment_time
-    return (1.0 - discount_factor(curve, maturity)) / annuity if annuity else None

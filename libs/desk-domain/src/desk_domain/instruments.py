@@ -1,17 +1,16 @@
-"""Instrument catalogue: one class per asset class.
-
-Class attributes are product rules (ticket fields, trading limits). Instance
-attributes are this contract. JSON dicts exist only at the HTTP/DB edge
-(`from_dict`, `as_terms`, `contract`, `pricing`).
-"""
+"""Class attributes describe a product. Frozen instances hold individual contracts."""
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
+from typing import ClassVar
 
-from desk_domain.pricing import OPTION_MODELS
 from desk_pricing.bond import bond_pv
 from desk_pricing.irs import irs_valuation
+
+from desk_domain.pricing import OPTION_MODELS
+from desk_domain.quotes import as_decimal
 
 MAX_CONTRACT_AMOUNT = 1_000_000_000_000
 MAX_OPTION_STRIKE = 1_000_000_000
@@ -41,6 +40,7 @@ def _usable_curve(curve):
 
 
 MATURITY_FIELD = _field("maturity_years", "MATURITY (YEARS)", "number", gt=0, max=MAX_MATURITY_YEARS)
+PAYMENTS_FIELD = _field("payments_per_year", "PAYMENTS / YEAR", "integer", ge=1, max=12)
 SETTLEMENT_CURRENCY_FIELD = _field(
     "settlement_currency", "CURRENCY", "choice", choices_source="CURVE_CURRENCIES",
 )
@@ -50,19 +50,23 @@ DISCOUNT_CURVE_FIELD = _field(
 )
 
 
+@dataclass(frozen=True)
 class FinancialInstrument(ABC):
+    symbol: str
+    currency: str = "USD"
+
     asset_class = None
     label = None
     ticket_kind = "spot"
     model = None
-    models = {}
+    models: ClassVar[dict] = {}
     symbol_prefix = None
 
     needs_quote = False
     needs_curve = False
     underlying_field = None
     underlying_asset_classes = ()
-    curve_roles = {"discount_curve": ("DISCOUNT",)}
+    curve_roles: ClassVar[dict] = {"discount_curve": ("DISCOUNT",)}
 
     whole_quantity = False
     fixed_quantity = None
@@ -72,11 +76,7 @@ class FinancialInstrument(ABC):
     size_term = None
 
     fields = ()
-    defaults = {}
-
-    def __init__(self, symbol="", currency="USD"):
-        self.symbol = symbol
-        self.currency = currency
+    defaults: ClassVar[dict] = {}
 
     @classmethod
     def from_dict(cls, symbol, data):
@@ -96,10 +96,6 @@ class FinancialInstrument(ABC):
         if self.underlying_field:
             return getattr(self, self.underlying_field, None)
         return self.symbol
-
-    @property
-    def discount_curve(self):
-        return None
 
     @property
     def deviation_notional(self):
@@ -143,12 +139,11 @@ class FinancialInstrument(ABC):
         curve = inputs.get("curve")
         if (self.needs_quote and spot is None) or (self.uses_curve() and not _usable_curve(curve)):
             return None
-        result = self._value(spot, curve)
-        result = {key: Decimal(str(value)) if value is not None else None
-                  for key, value in result.items()}
+        result = {key: as_decimal(value) for key, value in self._value(spot, curve).items()}
         if result["price"] is None or not result["price"].is_finite():
             return None
-        return {**result, "multiplier": self.multiplier}
+        result["multiplier"] = self.multiplier
+        return result
 
     @abstractmethod
     def _value(self, spot, curve):
@@ -159,7 +154,7 @@ class SpotInstrument(FinancialInstrument):
     model = "SPOT"
     needs_quote = True
     needs_curve = False
-    curve_roles = {}
+    curve_roles: ClassVar[dict] = {}
 
     def _value(self, spot, curve):
         return {"price": spot}
@@ -181,6 +176,7 @@ class Commodity(SpotInstrument):
     label = "Commodity"
 
 
+@dataclass(frozen=True, kw_only=True)
 class Bond(FinancialInstrument):
     asset_class = "BOND"
     label = "Bond"
@@ -195,23 +191,19 @@ class Bond(FinancialInstrument):
         _field("face_value", "FACE AMOUNT", "number", gt=0, max=MAX_CONTRACT_AMOUNT),
         _field("coupon_rate", "COUPON (%)", "number", ge=0, max=100, unit="percent"),
         MATURITY_FIELD,
-        _field("payments_per_year", "PAYMENTS / YEAR", "integer", ge=1, max=12),
+        PAYMENTS_FIELD,
         _field("discount_curve", "DISCOUNT CURVE", "choice", choices_source="CURVES",
                role_text="Discounts coupons and principal"),
     )
 
-    def __init__(self, symbol, face_value, coupon_rate, maturity_years, payments_per_year,
-                 discount_curve, currency="USD"):
-        super().__init__(symbol, currency)
-        self.face_value = face_value
-        self.coupon_rate = coupon_rate
-        self.maturity_years = maturity_years
-        self.payments_per_year = payments_per_year
-        self._discount_curve = discount_curve
+    face_value: float
+    coupon_rate: float
+    maturity_years: float
+    payments_per_year: int
+    discount_curve: str
 
     @classmethod
     def from_dict(cls, symbol, data):
-        data = dict(data or {})
         return cls(
             symbol,
             face_value=data["face_value"],
@@ -221,10 +213,6 @@ class Bond(FinancialInstrument):
             discount_curve=data["discount_curve"],
             currency=data.get("settlement_currency") or data.get("currency", "USD"),
         )
-
-    @property
-    def discount_curve(self):
-        return self._discount_curve
 
     def contract(self):
         return {
@@ -247,6 +235,7 @@ class Bond(FinancialInstrument):
         return {"price": bond_pv(self.contract(), curve)}
 
 
+@dataclass(frozen=True, kw_only=True)
 class InterestRateSwap(FinancialInstrument):
     asset_class = "IRS"
     label = "Interest rate swap"
@@ -258,7 +247,7 @@ class InterestRateSwap(FinancialInstrument):
     allowed_sides = ("BUY",)
     price_policy = PricePolicy.SIGNED
     size_term = "notional"
-    curve_roles = {"discount_curve": ("DISCOUNT", "PROJECTION")}
+    curve_roles: ClassVar[dict] = {"discount_curve": ("DISCOUNT", "PROJECTION")}
     fields = (
         _field("direction", "DIRECTION", "choice",
                choices=["PAY_FIXED_RECEIVE_FLOAT", "RECEIVE_FIXED_PAY_FLOAT"],
@@ -275,23 +264,23 @@ class InterestRateSwap(FinancialInstrument):
                role_text="Discounts both legs and implies the floating payments"),
     )
 
-    def __init__(self, symbol, direction, notional, fixed_rate, maturity_years,
-                 floating_rate_index_tenor, discount_curve, currency="USD"):
-        super().__init__(symbol, currency)
-        if floating_rate_index_tenor not in IRS_PAYMENTS_PER_YEAR:
+    direction: str
+    notional: float
+    fixed_rate: float
+    maturity_years: float
+    floating_rate_index_tenor: str
+    discount_curve: str
+
+    def __post_init__(self):
+        if self.floating_rate_index_tenor not in IRS_PAYMENTS_PER_YEAR:
             raise ValueError("invalid floating_rate_index_tenor")
-        self.direction = direction
-        self.notional = notional
-        self.fixed_rate = fixed_rate
-        self.maturity_years = maturity_years
-        self.floating_rate_index_tenor = floating_rate_index_tenor
-        self.payments_per_year = IRS_PAYMENTS_PER_YEAR[floating_rate_index_tenor]
-        self._discount_curve = discount_curve
-        self.pricing_approach = "SINGLE_CURVE_APPROXIMATION"
+
+    @property
+    def payments_per_year(self):
+        return IRS_PAYMENTS_PER_YEAR[self.floating_rate_index_tenor]
 
     @classmethod
     def from_dict(cls, symbol, data):
-        data = dict(data or {})
         return cls(
             symbol,
             direction=data["direction"],
@@ -302,10 +291,6 @@ class InterestRateSwap(FinancialInstrument):
             discount_curve=data["discount_curve"],
             currency=data.get("settlement_currency") or data.get("currency", "USD"),
         )
-
-    @property
-    def discount_curve(self):
-        return self._discount_curve
 
     @property
     def deviation_notional(self):
@@ -326,7 +311,7 @@ class InterestRateSwap(FinancialInstrument):
     def derived(self):
         return {
             "payments_per_year": self.payments_per_year,
-            "pricing_approach": self.pricing_approach,
+            "pricing_approach": "SINGLE_CURVE_APPROXIMATION",
         }
 
     def _value(self, spot, curve):
@@ -336,11 +321,11 @@ class InterestRateSwap(FinancialInstrument):
         return {"price": price, **details}
 
 
+@dataclass(frozen=True, kw_only=True)
 class EuropeanOption(FinancialInstrument):
     asset_class = "EUROPEAN_OPTION"
     label = "European option"
     ticket_kind = "premium"
-    model = "BLACK_SCHOLES"
     models = OPTION_MODELS
     symbol_prefix = "OPT"
     needs_quote = True
@@ -349,7 +334,7 @@ class EuropeanOption(FinancialInstrument):
     price_policy = PricePolicy.NON_NEGATIVE
     underlying_field = "underlying_symbol"
     underlying_asset_classes = ("EQUITY",)
-    defaults = {"multiplier": 1, "volatility": DEFAULT_VOLATILITY}
+    defaults: ClassVar[dict] = {"multiplier": 1, "volatility": DEFAULT_VOLATILITY}
     fields = (
         _field("underlying_symbol", "UNDERLYING", "choice", choices_source="WATCHLIST_SPOT"),
         _field("option_type", "TYPE", "choice", choices=["CALL", "PUT"],
@@ -361,22 +346,17 @@ class EuropeanOption(FinancialInstrument):
         _field("volatility", "VOLATILITY", "number", ge=0, max=10, hidden=True),
     )
 
-    def __init__(self, symbol, option_type, strike, maturity_years, underlying_symbol,
-                 multiplier=1, model="BLACK_SCHOLES", discount_curve=None,
-                 volatility=DEFAULT_VOLATILITY, currency="USD"):
-        super().__init__(symbol, currency)
-        self.option_type = option_type
-        self.strike = strike
-        self.maturity_years = maturity_years
-        self.underlying_symbol = underlying_symbol
-        self.multiplier = int(multiplier)
-        self.model = model
-        self._discount_curve = discount_curve
-        self.volatility = volatility
+    option_type: str
+    strike: float
+    maturity_years: float
+    underlying_symbol: str
+    multiplier: int = 1
+    model: str = "BLACK_SCHOLES"
+    discount_curve: str | None = None
+    volatility: float = DEFAULT_VOLATILITY
 
     @classmethod
     def from_dict(cls, symbol, data):
-        data = dict(data or {})
         model = data.get("model", cls.model)
         if model not in OPTION_MODELS:
             raise ValueError(f"unsupported pricing model {model} for {cls.asset_class}")
@@ -386,16 +366,12 @@ class EuropeanOption(FinancialInstrument):
             strike=data["strike"],
             maturity_years=data["maturity_years"],
             underlying_symbol=data["underlying_symbol"],
-            multiplier=data.get("multiplier", 1),
+            multiplier=int(data.get("multiplier", 1)),
             model=model,
             discount_curve=data.get("discount_curve"),
             volatility=data.get("volatility", DEFAULT_VOLATILITY),
             currency=data.get("currency", "USD"),
         )
-
-    @property
-    def discount_curve(self):
-        return self._discount_curve
 
     def uses_curve(self):
         return OPTION_MODELS[self.model]["needs_curve"]
@@ -435,11 +411,8 @@ INSTRUMENT_TYPES = {
 }
 
 
-def type_view(instrument_type):
-    return {
-        "label": instrument_type.label,
-        "ticket_kind": instrument_type.ticket_kind,
-    }
+def type_view(instrument):
+    return {"label": instrument.label, "ticket_kind": instrument.ticket_kind}
 
 
 def type_view_for(asset_class):

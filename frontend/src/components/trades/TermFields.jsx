@@ -43,7 +43,7 @@ function CurveMarketContext({ curve, hint, suggestCoupon, onChange }) {
           <button
             type="button"
             className="panel-form__inline-action"
-            onClick={() => onChange('coupon_rate', formatRate(parCoupon))}
+            onClick={() => onChange('coupon_rate', String(parCoupon))}
           >
             Use par {formatRate(parCoupon)}%
           </button>
@@ -254,7 +254,7 @@ function Field({
             className="panel-form__inline-action"
             aria-label={`Use fair fixed rate ${formatRate(fairRate)}%`}
             title="Use the curve-implied fair fixed rate"
-            onClick={() => onChange('fixed_rate', formatRate(fairRate))}
+            onClick={() => onChange('fixed_rate', String(fairRate))}
           >
             Use fair {formatRate(fairRate)}%
           </button>

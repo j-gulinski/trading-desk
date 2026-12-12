@@ -1,46 +1,33 @@
-import math
-
 import bottle
 from bottle import request, response
 
-from pricing_service.preview import preview, resolve_instrument, revisions_match
-from pricing_service.state import state
-from pricing_service.config import settings
-from desk_domain.instruments import IRS_PAYMENTS_PER_YEAR
+from desk_domain.instruments import IRS_PAYMENTS_PER_YEAR, MATURITY_FIELD, PAYMENTS_FIELD
+from desk_domain.term_schemas import checked_number
+from desk_pricing.curves import curve_position, discount_factor, fixed_leg_factors, par_rate, rate_at
 from desk_runtime.config import market_defaults
-from pricing_service.valuation_publisher import hub
-from desk_pricing.curves import curve_position, discount_factor, par_rate, rate_at
 from desk_runtime.http import json_error, json_response
 from desk_runtime.logging_config import get_logger
+
+from pricing_service.config import settings
+from pricing_service.preview import preview, resolve_instrument, revisions_match
+from pricing_service.state import state
+from pricing_service.valuation_publisher import hub
 
 log = get_logger(settings.runtime.service_name)
 app = bottle.Bottle()
 
 
-def _positive_number(name):
-    try:
-        value = float(request.query.get(name, ""))
-    except ValueError:
-        raise ValueError(f"{name} must be a number") from None
-    if not math.isfinite(value) or value <= 0:
-        raise ValueError(f"{name} must be greater than zero")
-    return value
-
-
 @app.route("/curves/<curve_name>/at")
 def curve_at(curve_name):
     try:
-        maturity = _positive_number("maturity_years")
+        maturity = checked_number(MATURITY_FIELD, request.query.get("maturity_years"))
         index_tenor = request.query.get("index_tenor")
         if index_tenor:
             if index_tenor not in IRS_PAYMENTS_PER_YEAR:
                 raise ValueError("index_tenor must be 3M or 6M")
             payments_per_year = IRS_PAYMENTS_PER_YEAR[index_tenor]
-        elif request.query.get("payments_per_year"):
-            payments_per_year = _positive_number("payments_per_year")
-            if not payments_per_year.is_integer():
-                raise ValueError("payments_per_year must be a whole number")
-            payments_per_year = int(payments_per_year)
+        elif "payments_per_year" in request.query:
+            payments_per_year = checked_number(PAYMENTS_FIELD, request.query["payments_per_year"])
         else:
             payments_per_year = None
     except ValueError as error:
@@ -49,13 +36,18 @@ def curve_at(curve_name):
     if curve is None:
         return json_error("curve is not loaded yet", 404, curve_name=curve_name)
     rate = rate_at(curve["tenors"], curve["rates"], maturity)
-    par = par_rate(curve, maturity, payments_per_year) if payments_per_year else None
+    if payments_per_year:
+        annuity, discount = fixed_leg_factors(curve, maturity, payments_per_year)
+        par = par_rate(annuity, discount)
+    else:
+        discount = discount_factor(curve, maturity)
+        par = None
     return json_response({
         "curve_name": curve_name,
         "as_of_date": curve.get("as_of_date"),
         "maturity_years": maturity,
         "zero_rate_percent": rate * 100,
-        "discount_factor": discount_factor(curve, maturity),
+        "discount_factor": discount,
         **curve_position(curve["tenors"], maturity),
         "par_rate_percent": par * 100 if par is not None else None,
     })

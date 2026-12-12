@@ -1,5 +1,4 @@
-"""Validation of ticket terms against the instrument catalogue, and the public schema
-the ticket reads. Nothing here knows a specific asset class."""
+"""Ticket schema and validation both use the instrument catalogue."""
 
 import math
 
@@ -125,7 +124,7 @@ def _terms_currency(instrument_type, terms, spot_catalog):
     return "USD"
 
 
-def _number(field, value):
+def checked_number(field, value):
     if isinstance(value, bool):
         raise ValueError(f"{field['name']} must be a number")
     try:
@@ -187,7 +186,7 @@ def checked_contract(session, asset_class, raw, symbol=""):
                 raise ValueError(f"invalid {name}")
             terms[name] = value
         else:
-            terms[name] = _number(field, value)
+            terms[name] = checked_number(field, value)
     if selected is not None:
         terms["model"] = selected
     terms["currency"] = _terms_currency(instrument_type, terms, spot_catalog)
