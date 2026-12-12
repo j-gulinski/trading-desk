@@ -12,4 +12,7 @@ RUN pip install --no-cache-dir --no-deps libs/desk-pricing libs/desk-runtime lib
 COPY alembic.ini ./
 COPY db/ db/
 
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app
+USER app
+
 CMD ["alembic", "upgrade", "head"]
