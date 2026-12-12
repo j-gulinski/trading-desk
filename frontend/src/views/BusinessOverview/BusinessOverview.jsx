@@ -4,19 +4,18 @@ import { usePortfolioReport } from '../../hooks/usePortfolioReport.js'
 import { VALUATION_LOAD_ERROR_MESSAGE } from '../../config/valuations.js'
 import {
   bookRisksOf,
-  pnlToneOf,
   summarizeValuations,
   valuationRowsOf,
 } from '../../domain/valuations.js'
 import {
   directionOf,
-  formatAmount,
   formatClockTime,
   formatSignedAmount,
 } from '../../domain/formatting.js'
-import StatCard from '../../components/cards/StatCard.jsx'
+import PortfolioSummary from '../../components/valuations/PortfolioSummary.jsx'
 import StreamHeader from '../../components/status/StreamHeader.jsx'
 import StatusPill from '../../components/status/StatusPill.jsx'
+import { ReportingCurrency } from '../../components/fx/FxReport.jsx'
 import Panel from '../../components/Panel.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
 import LoadingSkeleton from '../../components/LoadingSkeleton.jsx'
@@ -40,9 +39,8 @@ export default function BusinessOverview() {
   const rows = valuationRowsOf(Object.values(valuations), now)
 
   const summary = summarizeValuations(rows)
-  const { booksSummary, portfolio, headline, currency, activeTrades: actualOpen, withReported } =
+  const { booksSummary, portfolio, activeTrades: actualOpen, withReported } =
     usePortfolioReport(summary.open)
-  const actualBooks = booksSummary.data == null ? summary.books : portfolio.bookCount
   const unvaluedOpen = Math.max(0, actualOpen - summary.open)
 
   const books = withReported(bookRisksOf(rows, bookRisk))
@@ -70,51 +68,17 @@ export default function BusinessOverview() {
         stream="PRICING"
       />
 
-      <div className="business-summary">
-        <StatCard
-          label={`OPEN GROSS ENTRY VALUE · ${currency}`}
-          value={formatAmount(headline.values.grossEntry)}
-          sub={`${actualOpen} open positions`}
-          title={headline.title}
-        />
-        <StatCard
-          label={`UNREALIZED PNL · ALL BOOKS · ${currency}`}
-          value={formatSignedAmount(headline.values.unrealized)}
-          sub={`${summary.open} valued of ${actualOpen} open · ${summary.books} books`}
-          tone={pnlToneOf(headline.values.unrealized)}
-          title={headline.title}
-        />
-        {portfolio.closedTrades > 0 && (
-          <StatCard
-            label={`REALIZED PNL · ALL BOOKS · ${currency}`}
-            value={formatSignedAmount(headline.values.realized)}
-            sub={`${portfolio.closedTrades} closed positions`}
-            tone={pnlToneOf(headline.values.realized)}
-            title={headline.title}
+      {portfolio.subtotals.length > 0 && (
+        <div className="fx-report">
+          <ReportingCurrency
+            subtotals={portfolio.subtotals}
+            value={booksSummary.reportingCurrency}
+            onChange={booksSummary.setReportingCurrency}
           />
-        )}
-        <StatCard
-          label={`TOTAL PNL · ALL BOOKS · ${currency}`}
-          value={formatSignedAmount(headline.values.total)}
-          sub="realized + unrealized"
-          tone={pnlToneOf(headline.values.total)}
-          title={headline.title}
-        />
-        <StatCard
-          label="OPEN TRADES"
-          value={actualOpen}
-          sub={`${summary.open} valued${unvaluedOpen > 0 ? ` · ${unvaluedOpen} unvalued` : ''}`}
-          tone={unvaluedOpen > 0 ? 'warn' : 'default'}
-          href="#/valuations"
-        />
-        {portfolio.closedTrades > 0 && (
-          <StatCard
-            label="CLOSED TRADES"
-            value={portfolio.closedTrades}
-            sub={`${actualBooks} books · ${summary.books} with a valuation`}
-          />
-        )}
-      </div>
+          {portfolio.reported.title && <span className="fx-report__reason">{portfolio.reported.title}</span>}
+        </div>
+      )}
+      <PortfolioSummary portfolio={portfolio} activeTrades={actualOpen} summary={summary} href="#/valuations" />
 
       <div className="business-panels">
         <Panel

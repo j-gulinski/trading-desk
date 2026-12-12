@@ -1,7 +1,7 @@
 // Service health is a matrix: one shared surface, compact comparable cells.
 .service-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 1px;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -10,6 +10,7 @@
 }
 
 .service-card {
+  flex: 1 1 max(220px, calc(25% - 1px));
   min-width: 0;
   min-height: 78px;
   background: var(--bg-panel);
@@ -61,10 +62,8 @@
 }
 
 @container page (max-width: 620px) {
-  .service-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .service-card {
+    flex-basis: 100%;
     min-height: 0;
     grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;

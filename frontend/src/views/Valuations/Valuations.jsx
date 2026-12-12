@@ -17,7 +17,6 @@ import {
   bookOptionsOf,
   bookRisksOf,
   captureValuationSnapshot,
-  pnlToneOf,
   sortValuationRows,
   summarizeValuations,
   valuationRowsOf,
@@ -29,9 +28,8 @@ import {
   formatClockTime,
   formatNumber,
   formatPercent,
-  formatSignedAmount,
 } from '../../domain/formatting.js'
-import StatCard from '../../components/cards/StatCard.jsx'
+import PortfolioSummary from '../../components/valuations/PortfolioSummary.jsx'
 import StreamHeader from '../../components/status/StreamHeader.jsx'
 import FilterBar from '../../components/filters/FilterBar.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
@@ -61,14 +59,9 @@ export default function Valuations() {
 
   const openRows = valuationRowsOf(Object.values(valuations), now)
   const summary = summarizeValuations(openRows)
-  const { booksSummary, portfolio, headline, currency, activeTrades, withReported } =
+  const { booksSummary, portfolio, headline, activeTrades, withReported } =
     usePortfolioReport(summary.open)
   const currencySubtotals = portfolio.subtotals
-  const headlineTitle = headline.title
-  const capitalHeadline = headline.values.grossEntry
-  const unrealizedHeadline = headline.values.unrealized
-  const realizedHeadline = headline.values.realized
-  const totalHeadline = headline.values.total
 
   const portfolioMetric = bookRisk.PORTFOLIO
   const portfolioBook = portfolioMetric
@@ -166,56 +159,12 @@ export default function Valuations() {
     <section className="page">
       <StreamHeader
         title="LIVE VALUATIONS"
-        note={`${formatNumber(summary.open)} valued open positions · as of ${formatClockTime(summary.lastUpdateMs)}`}
+        note={`${formatNumber(summary.live)} live · ${summary.marketClosed} market closed · ${summary.stale} stale · as of ${formatClockTime(summary.lastUpdateMs)}`}
         status={status}
         stream="PRICING"
       />
 
-      <div className="valuation-summary">
-        <StatCard
-          label={`OPEN GROSS ENTRY VALUE · ${currency}`}
-          value={formatAmount(capitalHeadline)}
-          sub={`${portfolio.activeTrades} open positions`}
-          title={headlineTitle}
-        />
-        {portfolio.closedTrades > 0 && (
-          <StatCard
-            label={`REALIZED PNL · ${currency}`}
-            value={formatSignedAmount(realizedHeadline)}
-            sub={`${portfolio.closedTrades} closed positions`}
-            tone={pnlToneOf(realizedHeadline)}
-            title={headlineTitle}
-          />
-        )}
-        <StatCard
-          label={`TOTAL PNL · ${currency}`}
-          value={formatSignedAmount(totalHeadline)}
-          sub="realized + unrealized"
-          tone={pnlToneOf(totalHeadline)}
-          title={headlineTitle}
-        />
-        <StatCard
-          label={`UNREALIZED PNL · ${currency}`}
-          value={formatSignedAmount(unrealizedHeadline)}
-          sub={`${summary.open} valued open positions · ${summary.books} books`}
-          tone={pnlToneOf(unrealizedHeadline)}
-          title={headlineTitle}
-        />
-        <StatCard label="LIVE" value={summary.live} sub="valued now" tone="info" />
-        {summary.marketClosed > 0 && (
-          <StatCard
-            label="MKT CLOSED"
-            value={summary.marketClosed}
-            sub="marked at the close"
-          />
-        )}
-        <StatCard
-          label="STALE"
-          value={summary.stale}
-          sub="past the feed window"
-          tone={summary.stale > 0 ? 'warn' : 'default'}
-        />
-      </div>
+      <PortfolioSummary portfolio={portfolio} activeTrades={activeTrades} summary={summary} />
 
       {currencySubtotals.length > 0 && (
         <section className="valuation-section" aria-labelledby="fx-report-title">

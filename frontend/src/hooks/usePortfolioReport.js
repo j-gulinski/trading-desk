@@ -11,7 +11,6 @@ export function usePortfolioReport(valuedOpen) {
     booksSummary,
     portfolio,
     headline,
-    currency: headline.currency,
     activeTrades: booksSummary.data == null ? valuedOpen : portfolio.activeTrades,
     withReported: (books) =>
       books.map((book) => ({ ...book, reported: reportedByBook.get(book.id) ?? null })),
