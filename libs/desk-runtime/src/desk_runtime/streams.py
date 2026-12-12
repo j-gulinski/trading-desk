@@ -8,8 +8,6 @@ import urllib.parse
 from desk_runtime import lifecycle
 from desk_runtime.serialization import to_json
 
-_OVERFLOW = object()
-_CLOSED = object()
 HEARTBEAT_SECONDS = 5
 CONNECT_TIMEOUT_SECONDS = 3
 # Upstream pings every HEARTBEAT_SECONDS; three missed pings count as a lost connection.
@@ -39,30 +37,17 @@ class EventHub:
             try:
                 client.put_nowait((event_id, frame))
             except queue.Full:
-                self._replace_backlog(client, _OVERFLOW)
+                client.shutdown(immediate=True)
                 self._log.warning("stream_client_overflow_reconnect_required", event_type=event_type)
+            except queue.ShutDown:
+                continue
 
     def subscribe(self, first_frame=": connected\n\n", backlog=None, after_id=None):
-        """Registers a client and returns its frames.
-
-        backlog() yields records (event_id, event_type, payload) after after_id in event_id
-        order. It runs after the client is registered, so nothing published meanwhile is
-        lost; live frames up to after_id or the last backlog id are skipped.
-        """
+        """Register before replay so live frames arriving during the backlog are queued."""
         client = queue.Queue(maxsize=self._queue_size)
         with self._lock:
             self._clients.add(client)
         self._log.info("stream_client_connected")
-        return self._frames(client, first_frame, backlog, after_id)
-
-    def close(self):
-        """Ends every open stream so the server can finish its responses."""
-        with self._lock:
-            clients = list(self._clients)
-        for client in clients:
-            self._replace_backlog(client, _CLOSED)
-
-    def _frames(self, client, first_frame, backlog, after_id):
         try:
             yield first_frame
             replayed = after_id
@@ -72,16 +57,14 @@ class EventHub:
                         return
                     yield _frame(record.event_type, record.payload, record.event_id)
                     replayed = record.event_id
-            # A client that subscribed after close() never receives the sentinel.
             while not lifecycle.stopping():
                 try:
-                    item = client.get(timeout=HEARTBEAT_SECONDS)
+                    event_id, frame = client.get(timeout=HEARTBEAT_SECONDS)
                 except queue.Empty:
                     yield ": ping\n\n"
                     continue
-                if item is _OVERFLOW or item is _CLOSED:
-                    break
-                event_id, frame = item
+                except queue.ShutDown:
+                    return
                 if replayed is not None and event_id is not None and event_id <= replayed:
                     continue
                 yield frame
@@ -90,21 +73,16 @@ class EventHub:
                 self._clients.discard(client)
             self._log.info("stream_client_disconnected")
 
-    @staticmethod
-    def _replace_backlog(client, sentinel):
-        try:
-            while True:
-                client.get_nowait()
-        except queue.Empty:
-            pass
-        try:
-            client.put_nowait(sentinel)
-        except queue.Full:
-            pass
+    def close(self):
+        """Ends every open stream so the server can finish its responses."""
+        with self._lock:
+            clients = list(self._clients)
+        for client in clients:
+            client.shutdown(immediate=True)
 
 
 def read_events(lines):
-    """Yields (event, data) for each data event; stops when the process is stopping."""
+    """Parse the event name and JSON payload, including multi-line SSE data."""
     event, data = "message", []
     for raw in lines:
         if lifecycle.stopping():
@@ -163,13 +141,8 @@ def _open(url):
 
 
 def follow_stream(url, reconcile, handle, on_state, log, ready, retry_seconds=5, *, resume_after=None):
-    """Hold one SSE connection open for a background thread, reconnecting until stop.
-
-    Replayable streams supply a cursor before connecting. For live streams,
-    reconcile() loads a snapshot after connecting and returns a checkpoint that is
-    passed to handle(event_type, data, checkpoint). on_state(connected) runs only when
-    the connection state changes, except at stop. ready (a threading.Event) is set while
-    the stream is connected and reconciled.
+    """Reconnect until shutdown. Resume a durable stream by cursor or load a live snapshot
+    after connecting. Pass the snapshot checkpoint to each handler to skip overlapping frames.
     """
     current = _OpenStream()
     connected = False

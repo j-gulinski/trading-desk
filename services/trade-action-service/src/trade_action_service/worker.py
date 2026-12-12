@@ -11,7 +11,7 @@ import structlog
 
 from trade_action_service import order_queue, trade_handlers
 from trade_action_service.config import settings
-from trade_action_service.trade_stream import wake_relay
+from trade_action_service.trade_stream import relay_wakeup
 from desk_runtime import lifecycle
 from desk_runtime.db import is_database_unavailable, session_scope, sqlstate
 from desk_runtime.event_log import append_event, first_outcome
@@ -19,7 +19,6 @@ from desk_runtime.logging_config import get_logger
 
 log = get_logger(settings.runtime.service_name)
 
-GET_TIMEOUT_SECONDS = 1.0
 ORDER_EXPIRED = "order expired"
 
 
@@ -63,8 +62,6 @@ def _attempt(order, failure=None):
 
 
 class _Worker:
-    """Loop state of the one worker thread."""
-
     def __init__(self):
         self.drain_deadline = None
         self.drained = 0
@@ -73,19 +70,14 @@ class _Worker:
     def run(self):
         order_queue.attach_worker(threading.current_thread())
         while True:
+            try:
+                order = order_queue.orders.get()
+            except queue.ShutDown:
+                break
             if lifecycle.stopping():
                 self._begin_drain()
                 if time.monotonic() >= self.drain_deadline:
                     break
-                try:
-                    order = order_queue.orders.get_nowait()
-                except queue.Empty:
-                    break
-            else:
-                try:
-                    order = order_queue.orders.get(timeout=GET_TIMEOUT_SECONDS)
-                except queue.Empty:
-                    continue
             self._handle(order)
         self._finish_drain()
 
@@ -104,8 +96,7 @@ class _Worker:
             # Stays pending; the drain summary lists it as dropped.
             pass
         except Exception:
-            # The thread must outlive any failure; the key is released so it never sits
-            # in pending, and the sender can resubmit after a 404.
+            # Release the key so the sender can reconcile and retry after a 404.
             log.exception("order failed", client_request_id=order.client_request_id,
                           action_type=order.action_type)
             self._complete(order, "failed")
@@ -144,7 +135,7 @@ class _Worker:
         else:
             counter = "rejected" if outcome.reason else "executed"
         self._complete(order, counter)
-        wake_relay()
+        relay_wakeup.set()
         log.info("order outcome", client_request_id=order.client_request_id,
                  event_type=outcome.event_type, reason=outcome.reason, trade_id=outcome.trade_id)
 
@@ -185,5 +176,4 @@ class _Worker:
 
 
 def run():
-    """Target of the order-worker thread; returns after the shutdown drain."""
     _Worker().run()

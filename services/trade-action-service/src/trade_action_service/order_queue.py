@@ -1,10 +1,5 @@
-"""Accepted trade actions waiting for the order worker.
-
-The queue lives in process memory: an order is accepted without touching the database and
-is lost if the process dies before the worker records its outcome. pending holds every
-accepted order until its outcome is committed (queued or in the worker's hand), so a
-repeated client_request_id is recognised and the status read can answer RECEIVED. The
-service runs one process, so all request threads share this state.
+"""One in-memory FIFO. Pending keys cover queued and in-flight work until commit.
+A restart loses uncommitted orders, so clients reconcile by key.
 """
 
 import queue
@@ -13,7 +8,9 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 
+from desk_runtime.lifecycle import on_stop
 from desk_runtime.logging_config import get_logger
+
 from trade_action_service.config import settings
 
 log = get_logger(settings.runtime.service_name)
@@ -22,7 +19,7 @@ COUNTERS = ("accepted", "duplicates", "refused_full", "executed", "rejected", "f
             "expired", "dropped_at_shutdown")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Order:
     client_request_id: str
     action_type: str
@@ -33,16 +30,14 @@ class Order:
 
 orders = queue.Queue(maxsize=settings.order_queue_size)
 _lock = threading.Lock()
-# Insertion order is arrival order and one worker takes orders first in, first out, so the
-# first entry is the oldest order still waiting.
+# Dict insertion order tracks the oldest outstanding key for this single worker.
 _pending: dict[str, Order] = {}
 _counts = dict.fromkeys(COUNTERS, 0)
 _state = {"stopped_at": None, "worker": None, "worker_state": "running"}
 
 
 def submit(order) -> str:
-    """Queues the order: "accepted", "duplicate" (its key is already pending), "full" or
-    "stopping". Never blocks and never touches the database."""
+    """Reserve the request key and enqueue without waiting for space or a database."""
     with _lock:
         if _state["stopped_at"] is not None:
             return "stopping"
@@ -75,21 +70,18 @@ def done(order, counter=None):
 
 
 def stop_accepting():
-    """Refuses every later submit; returns the monotonic time intake stopped."""
+    """Wake an idle worker and leave accepted orders available until the drain deadline."""
     with _lock:
         if _state["stopped_at"] is None:
             _state["stopped_at"] = time.monotonic()
+            orders.shutdown()
         return _state["stopped_at"]
 
 
 def drop_pending() -> list[str]:
     """Forgets every order still pending at shutdown and returns their keys."""
     with _lock:
-        while True:
-            try:
-                orders.get_nowait()
-            except queue.Empty:
-                break
+        orders.shutdown(immediate=True)
         keys = list(_pending)
         _pending.clear()
         _counts["dropped_at_shutdown"] += len(keys)
@@ -135,3 +127,6 @@ def health_fields() -> dict:
         "oldest_waiting_seconds": current["oldest_waiting_seconds"],
         "worker": current["worker"],
     }
+
+
+on_stop(stop_accepting)

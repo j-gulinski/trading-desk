@@ -6,7 +6,6 @@ desk_runtime cannot import desk_domain, so the table is reached through SQL here
 model in desk_domain.models only defines the schema.
 """
 
-import queue
 import threading
 from dataclasses import dataclass
 from datetime import datetime
@@ -124,15 +123,13 @@ def relay_started():
         return _relay["last_event_id"] is not None
 
 
-def relay_events(hub, wake, scan_seconds=1.0):
-    """Publishes committed events to hub in event_id order until the process stops.
-
-    Starts after the newest event at startup. wake (a queue.Queue) is signalled after a
-    local commit; events from other writers are picked up every scan_seconds.
-    """
+def relay_events(hub, wake: threading.Event, scan_seconds=1.0):
+    """A local commit wakes the relay. Periodic reads also pick up events from Books."""
     published = None
     retry = RELAY_RETRY_SECONDS
     while not lifecycle.stopping():
+        # A commit during the scan must wake the next one.
+        wake.clear()
         try:
             if published is None:
                 with session_scope() as session:
@@ -156,10 +153,7 @@ def relay_events(hub, wake, scan_seconds=1.0):
             retry = min(retry * 2, RELAY_MAX_RETRY_SECONDS)
             continue
         retry = RELAY_RETRY_SECONDS
-        try:
-            wake.get(timeout=scan_seconds)
-        except queue.Empty:
-            pass
+        wake.wait(scan_seconds)
 
 
 def event_stream(hub, after_id):

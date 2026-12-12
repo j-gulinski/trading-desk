@@ -1,3 +1,5 @@
+import uuid
+
 from bottle import request, response
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
@@ -15,6 +17,15 @@ def json_response(data, status=200):
 
 def json_error(message, status, **fields):
     return json_response({"error": message, **fields}, status)
+
+
+def normalized_uuid(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        return None
 
 
 def query_text(name, default=None):

@@ -1,23 +1,14 @@
-import uuid
-
 import bottle
 from bottle import request
 
 from books_service import repository
 from desk_domain.instruments import INSTRUMENT_TYPES
-from desk_runtime.http import json_error, json_response
+from desk_runtime.http import json_error, json_response, normalized_uuid
 
 app = bottle.Bottle()
 
 NAME_MAX_LENGTH = 60
 DESCRIPTION_MAX_LENGTH = 200
-
-
-def _book_id(value):
-    try:
-        return str(uuid.UUID(value))
-    except (AttributeError, TypeError, ValueError):
-        return None
 
 
 def _text(body, field, max_length=None):
@@ -70,7 +61,7 @@ def list_books():
 
 @app.route("/books/<book_id>", method="GET")
 def get_book(book_id):
-    normalized = _book_id(book_id)
+    normalized = normalized_uuid(book_id)
     book = repository.get_book(normalized) if normalized else None
     if book is None:
         return _not_found(book_id)
@@ -91,7 +82,7 @@ def create_book():
 
 @app.route("/books/<book_id>", method="PUT")
 def update_book(book_id):
-    normalized = _book_id(book_id)
+    normalized = normalized_uuid(book_id)
     if normalized is None:
         return _not_found(book_id)
     try:
@@ -109,7 +100,7 @@ def update_book(book_id):
 
 @app.route("/books/<book_id>", method="DELETE")
 def delete_book(book_id):
-    normalized = _book_id(book_id)
+    normalized = normalized_uuid(book_id)
     try:
         deactivated = repository.deactivate_book(normalized) if normalized else None
     except repository.BookConflict as conflict:

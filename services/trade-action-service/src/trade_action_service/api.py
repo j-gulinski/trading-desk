@@ -1,5 +1,6 @@
 import time
 import uuid
+
 import bottle
 from bottle import request, response
 
@@ -13,24 +14,21 @@ from desk_runtime.functions import utcnow
 from desk_domain.providers import QUOTE_PROVIDERS, supports_quotes
 from desk_domain.symbols import watched_providers, watchlist_items, watchlist_spot_catalog
 from desk_domain.term_schemas import public_term_schemas
-from desk_runtime.http import json_error, json_response
-from desk_runtime.lifecycle import add_health_fields, add_readiness_check, on_stop
+from desk_runtime.http import json_error, json_response, normalized_uuid
+from desk_runtime.lifecycle import add_health_fields, add_readiness_check
 
 app = bottle.Bottle()
 add_health_fields(relay_health)
 add_health_fields(order_queue.health_fields)
 add_readiness_check("event_relay", relay_started)
 add_readiness_check("order_worker", order_queue.worker_alive)
-on_stop(order_queue.stop_accepting)
 MAX_EVENT_ID = 2 ** 63 - 1
 MAX_REQUEST_ID_LENGTH = 128
 
 
 def _normalize_text(intent, field, required=False):
     value = intent.get(field)
-    if value is None:
-        if required:
-            raise ValueError(f"{field} must be a non-empty string")
+    if value is None and not required:
         return
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field} must be a non-empty string")
@@ -38,21 +36,18 @@ def _normalize_text(intent, field, required=False):
 
 
 def _normalize_uuid(intent, field):
-    try:
-        intent[field] = str(uuid.UUID(str(intent.get(field))))
-    except ValueError:
-        raise ValueError(f"{field} must be a UUID") from None
+    value = normalized_uuid(intent.get(field))
+    if value is None:
+        raise ValueError(f"{field} must be a UUID")
+    intent[field] = value
 
 
 def _normalize(body):
-    """The request as an order intent; raises ValueError with the 400 message."""
     if not isinstance(body, dict):
         raise ValueError("request body must be an object")
-    intent = dict(body)
-    raw_action = intent.get("action_type", "OPEN_TRADE")
-    if not isinstance(raw_action, str) or not raw_action.strip():
-        raise ValueError("action_type must be a non-empty string")
-    action = raw_action.strip().upper()
+    intent = {"action_type": "OPEN_TRADE", **body}
+    _normalize_text(intent, "action_type", required=True)
+    action = intent["action_type"].upper()
     intent["action_type"] = action
     if action not in ACTIONS:
         raise ValueError(f"unknown action type: {action}")
@@ -61,18 +56,15 @@ def _normalize(body):
         raise ValueError(f"client_request_id must be at most {MAX_REQUEST_ID_LENGTH} characters")
 
     if action == "OPEN_TRADE":
-        intent.pop("trade_id", None)
         for field in ("asset_class", "side"):
             _normalize_text(intent, field, required=True)
         for field in ("symbol", "currency", "market_data_provider", "source"):
-            if field in intent:
-                _normalize_text(intent, field)
+            _normalize_text(intent, field)
         _normalize_uuid(intent, "book_id")
         intent["trade_id"] = str(uuid.uuid4())
     elif action == "CLOSE_TRADE":
         _normalize_uuid(intent, "trade_id")
-        if "close_reason" in intent:
-            _normalize_text(intent, "close_reason")
+        _normalize_text(intent, "close_reason")
     elif action == "REASSIGN_TRADES":
         for field in ("book_id", "target_book_id"):
             _normalize_uuid(intent, field)
@@ -112,10 +104,8 @@ def term_schemas():
 
 @app.route("/trade-actions", method="POST")
 def trade_action():
-    """Queues the action for the order worker; no database access on this path."""
-    body = request.json
     try:
-        intent = _normalize(body)
+        intent = _normalize(request.json)
     except ValueError as error:
         return json_error(str(error), 400)
     order = order_queue.Order(
@@ -127,7 +117,6 @@ def trade_action():
     )
     submitted = order_queue.submit(order)
     if submitted in ("full", "stopping"):
-        # Full and stopping mean the same to the sender: nothing was accepted; resend later.
         response.set_header("Retry-After", "1")
         return json_error("trade action queue is full; retry later", 503)
     body = {"status": "accepted", "client_request_id": order.client_request_id,
