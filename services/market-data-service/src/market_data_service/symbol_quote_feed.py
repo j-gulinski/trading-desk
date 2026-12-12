@@ -1,9 +1,10 @@
 import time
 from abc import ABC, abstractmethod
+from functools import partial
 
 from desk_runtime.functions import utcnow
-from desk_runtime.lifecycle import stopping
 from desk_runtime.logging_config import get_logger
+
 from market_data_service import quote_board
 from market_data_service.config import QUOTE_FEED_RECHECK_SECONDS, settings
 from market_data_service.providers.base import ProviderDataError
@@ -67,11 +68,13 @@ class SymbolQuoteFeed(ABC):
     def strategy(self):
         """The polling plan shown on the providers page."""
 
-    def before_round(self, entries):
-        pass
+    @abstractmethod
+    def poll_round(self, entries):
+        """Spend the available budget on due symbols and schedule the next round."""
 
+    @abstractmethod
     def market_states(self, symbols):
-        return {"open": 0, "closed": 0, "unknown": len(symbols)}
+        """Counts of open, closed and unknown markets."""
 
     def entries(self):
         return quote_board.entries_for(self.provider)
@@ -80,37 +83,17 @@ class SymbolQuoteFeed(ABC):
         return sorted(entry.symbol for entry in self.entries())
 
     def poll_due(self):
-        """The poll job: polls the served symbols that are due; returns seconds until it looks again."""
-        # paused by a cooldown: poll nothing
         if self.runtime.cooldown_seconds_left() > 0:
             return QUOTE_FEED_RECHECK_SECONDS
-        # symbols served now: watchlist + open trades + benchmark
         entries = self.entries()
-        self.before_round(entries)
-        # poll due symbols while the budget allows; the rest stay due
         self.poll_round(entries)
         self.schedule.keep_only(entries)
         return QUOTE_FEED_RECHECK_SECONDS
 
-    def poll_round(self, entries):
-        for entry in self.schedule.due_entries(entries):
-            if stopping():
-                break
-            polled, _, _ = self.runtime.budgeted_call(lambda: self._poll_and_defer(entry))
-            if polled is None:  # refused: cooldown or budget
-                break
-
-    def _poll_and_defer(self, entry):
-        """Polls one symbol and schedules its next poll, also after a failed poll;
-        returns (entry, error)."""
-        _, error = self.poll([entry])
-        self.schedule.defer(entry.symbol, self.cadence_seconds(entry))
-        return entry, error
-
     def poll(self, entries):
         """Fetches, stores and publishes quotes; returns ({symbol: tick} or None, error)."""
         return self.runtime.guarded(
-            lambda: self._fetch_and_store(entries), "quote_unavailable", log_level="warning",
+            partial(self._fetch_and_store, entries), "quote_unavailable", log_level="warning",
             symbols=[entry.symbol for entry in entries],
         )
 
@@ -153,7 +136,7 @@ class SymbolQuoteFeed(ABC):
             return None, "symbol is not in the active set", 404
         if not entry.serves(self.provider):
             return None, f"{self.provider} is not watching {symbol}", 422
-        ticks, error, status = self.runtime.budgeted_call(lambda: self.poll([entry]))
+        ticks, error, status = self.runtime.budgeted_call(partial(self.poll, [entry]))
         if ticks is None:
             return None, error, status
         self.schedule.defer(symbol, self.cadence_seconds(entry))

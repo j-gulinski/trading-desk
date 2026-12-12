@@ -9,16 +9,23 @@ quote history and the market-data stream carry the same minute closes.
 import math
 import time
 from dataclasses import replace
-from datetime import datetime, time as day_time, timezone
+from datetime import datetime, timezone
+from datetime import time as day_time
+from functools import partial
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-from sqlalchemy.exc import SQLAlchemyError
 
 from desk_domain.providers import TWELVE_DATA
 from desk_runtime.functions import utcnow
 from desk_runtime.logging_config import get_logger
+from sqlalchemy.exc import SQLAlchemyError
 
 from market_data_service import quote_board, quote_store
+from market_data_service.config import (
+    FRESHNESS_THRESHOLD_MULTIPLIER,
+    TRANSIENT_ERROR_BACKOFF_SECONDS,
+    settings,
+)
+from market_data_service.provider_runtime import ProviderRuntime
 from market_data_service.providers.base import ProviderDataError
 from market_data_service.providers.twelve_data.client import TwelveDataClient
 from market_data_service.providers.twelve_data.normalizer import (
@@ -26,12 +33,6 @@ from market_data_service.providers.twelve_data.normalizer import (
     normalize_closed_bars,
     normalize_search_results,
 )
-from market_data_service.config import (
-    FRESHNESS_THRESHOLD_MULTIPLIER,
-    TRANSIENT_ERROR_BACKOFF_SECONDS,
-    settings,
-)
-from market_data_service.provider_runtime import ProviderRuntime
 from market_data_service.symbol_quote_feed import SymbolQuoteFeed
 
 log = get_logger(settings.runtime.service_name)
@@ -59,8 +60,8 @@ def bars_to_read(since, now):
 def unseen_bars(bars, since):
     """Closed bars after the last accepted minute, oldest first; without one, the newest again.
 
-    Repeating the newest bar keeps the board's received time and market state current while
-    the market is closed; the stream's consumers drop it by its unchanged provider time.
+    A repeated bar refreshes the board's receipt time and market state while the market
+    is closed. Its provider timestamp still identifies the original observation.
     """
     fresh = [bar for bar in bars if since is None or bar.provider_timestamp > since]
     return fresh or bars[-1:]
@@ -221,10 +222,9 @@ class TwelveDataFeed(SymbolQuoteFeed):
         due = self.schedule.due_entries(entries)
         for start in range(0, len(due), settings.twelve_data_budget_per_minute):
             chunk = due[start:start + settings.twelve_data_budget_per_minute]
-            ticks, _, _ = self.runtime.budgeted_call(lambda: self.poll(chunk), cost=len(chunk))
+            ticks, _, _ = self.runtime.budgeted_call(partial(self.poll, chunk), cost=len(chunk))
             if ticks is None:
                 break
-            # spread the chunk's next due-times across the interval
             interval = self._paced_interval()
             for position, entry in enumerate(chunk, start=start):
                 self.schedule.defer(entry.symbol, interval + round(position * interval / len(due)))

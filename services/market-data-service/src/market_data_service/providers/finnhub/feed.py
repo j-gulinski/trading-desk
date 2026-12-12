@@ -1,10 +1,10 @@
 import time
+from functools import partial
 
-from desk_runtime.logging_config import get_logger
 from desk_domain.providers import FINNHUB
+from desk_runtime.lifecycle import stopping
+from desk_runtime.logging_config import get_logger
 
-from market_data_service.providers.finnhub.client import FinnhubClient
-from market_data_service.providers.finnhub.normalizer import normalize_quote, normalize_search_results
 from market_data_service.config import (
     FINNHUB_MARKET_STATUS_REFRESH_SECONDS,
     FINNHUB_PROVIDER_CLOCK_LAG_SECONDS,
@@ -12,6 +12,11 @@ from market_data_service.config import (
     settings,
 )
 from market_data_service.provider_runtime import ProviderRuntime
+from market_data_service.providers.finnhub.client import FinnhubClient
+from market_data_service.providers.finnhub.normalizer import (
+    normalize_quote,
+    normalize_search_results,
+)
 from market_data_service.symbol_quote_feed import SymbolQuoteFeed
 
 log = get_logger(settings.runtime.service_name)
@@ -36,7 +41,22 @@ class FinnhubFeed(SymbolQuoteFeed):
     def normalize(self, entry, payload, received_at):
         return [normalize_quote(entry.symbol, entry.asset_class, entry.currency, payload, received_at)]
 
-    def before_round(self, entries):
+    def poll_round(self, entries):
+        self._refresh_market_status()
+        for entry in self.schedule.due_entries(entries):
+            if stopping():
+                break
+            polled, _, _ = self.runtime.budgeted_call(partial(self._poll_and_defer, entry))
+            if polled is None:  # refused: cooldown or budget
+                break
+
+    def _poll_and_defer(self, entry):
+        # Defer even a failed request so one symbol cannot monopolise the budget.
+        _, error = self.poll([entry])
+        self.schedule.defer(entry.symbol, self.cadence_seconds(entry))
+        return entry, error
+
+    def _refresh_market_status(self):
         now = time.monotonic()
         if (
             self._status_checked_at is not None
@@ -67,7 +87,7 @@ class FinnhubFeed(SymbolQuoteFeed):
 
     def search(self, query):
         payload = self._request(
-            lambda: self.client.search(query), "symbol_search_unavailable", query=query,
+            partial(self.client.search, query), "symbol_search_unavailable", query=query,
         )
         return None if payload is None else normalize_search_results(payload)
 

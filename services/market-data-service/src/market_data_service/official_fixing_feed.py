@@ -89,11 +89,7 @@ class OfficialFixingFeed(ABC):
         return max(0, last_fetch + OFFICIAL_FIXING_FEED_INTERVAL_SECONDS - time.monotonic())
 
     def poll_due(self):
-        """The poll job: fetches the table when it is due; returns seconds until it looks again."""
-        # paused by a cooldown: poll nothing
-        if self.runtime.cooldown_seconds_left() > 0:
-            return OFFICIAL_FIXING_FEED_RECHECK_SECONDS
-        if self._next_round_seconds() == 0:
+        if self.runtime.cooldown_seconds_left() <= 0 and self._next_round_seconds() == 0:
             self._fetch_round()
         return OFFICIAL_FIXING_FEED_RECHECK_SECONDS
 

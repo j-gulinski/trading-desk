@@ -111,13 +111,13 @@ def quote_state(fields):
 def wire_tick(quote, classifier, origin=None, reference=False):
     """One published quote: the wire fields, its freshness classifier and why it is watched."""
     origin = origin or {}
+    fields = {**wire_quote_fields(quote), **classifier}
     return {
-        **wire_quote_fields(quote),
+        **fields,
         "name": quote_name(quote.symbol, quote.raw_payload),
         "market": quote_market(quote.symbol, quote.asset_class, quote.raw_payload),
         "event_time": quote.received_at,
-        **classifier,
-        **quote_state({**wire_quote_fields(quote), **classifier}),
+        **quote_state(fields),
         "watched": bool(origin.get("watched")),
         "held": bool(origin.get("held")),
         "benchmark": bool(origin.get("benchmark")),

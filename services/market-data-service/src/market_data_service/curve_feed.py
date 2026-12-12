@@ -1,13 +1,19 @@
 import time
 from dataclasses import dataclass
+from functools import partial
 from typing import Callable
 
 from desk_domain.curves import curve_descriptor, pricing_arrays
 from desk_pricing.curves import curve_convention
 from desk_runtime.lifecycle import stopping
 from desk_runtime.logging_config import get_logger
+
 from market_data_service import curve_store
-from market_data_service.config import CURVE_FEED_RECHECK_SECONDS, CURVE_RETRY_SECONDS, settings
+from market_data_service.config import (
+    CURVE_FEED_RECHECK_SECONDS,
+    CURVE_RETRY_SECONDS,
+    settings,
+)
 from market_data_service.publisher import publish_curve
 
 log = get_logger(settings.runtime.service_name)
@@ -89,7 +95,6 @@ class CurveFeed:
         return as_of
 
     def poll_due(self):
-        """The poll job: re-reads the curves that are due; returns seconds until it looks again."""
         if self.runtime.cooldown_seconds_left() > 0:
             return CURVE_FEED_RECHECK_SECONDS
         for builder in self.builders.values():
@@ -98,11 +103,10 @@ class CurveFeed:
             if self._next_due.get(builder.curve_name, 0) > time.monotonic():
                 continue
             as_of = None
-            # Not runtime.call: a curve that fails and starts a cooldown must not keep the
-            # provider's other due curves of this round from being read.
+            # A failed curve should not block other curves due in the same round.
             if self.runtime.acquire(builder.request_cost, calls=builder.request_cost) is None:
                 as_of, _ = self.runtime.guarded(
-                    lambda: self._fetch_curve(builder), "curve_unavailable",
+                    partial(self._fetch_curve, builder), "curve_unavailable",
                     curve=builder.curve_name,
                 )
             interval = builder.refetch_seconds if as_of is not None else CURVE_RETRY_SECONDS
