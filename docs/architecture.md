@@ -2,11 +2,7 @@
 
 The browser connects to one nginx gateway. PostgreSQL stores the trade ledger. Each service
 runs one Gunicorn process with a threaded Bottle worker, so its queues, caches and stream
-subscribers share one address space. The [server comparison](https://github.com/j-gulinski/trading-desk/blob/804ba0f770bbff60b66e18eb8d1e9fe3dc2f551e/docs/report.md)
-at `804ba0f` compared WSGI and ASGI under HTTP and long-lived stream workloads. It explains
-the threaded worker choice. Those timings belong to the old test apps. Repeat that comparison
-if the server, concurrency model or stream fan-out changes. For order latency, measure POST
-to 202 and POST to the first valuation for the same trade separately.
+subscribers share one address space.
 
 ```mermaid
 flowchart LR
@@ -123,6 +119,46 @@ the current board and positions across views. Trade events refresh the blotter a
 pending tickets, with a status read as fallback. Books and portfolio totals use HTTP snapshots.
 Table preferences and reporting currency persist in browser local storage. System Overview,
 Trade Actions and Logs expose service health, order audit and operational messages.
+
+## WSGI and ASGI
+
+**Decision.** Keep Bottle on WSGI. The desk replaced its `wsgiref` development server with
+Gunicorn `gthread`, one worker per service, configurable thread pools and a five-second SSE
+heartbeat. The September 2026 measurements below predate the current order queue and gateway.
+
+**What changed on WSGI.** A Books sample tested HTTP overhead, a 50 ms downstream wait, CPU,
+PostgreSQL and requests alongside open streams. `oha` used 1–200 concurrent requests, 10 s of
+warm-up and 30 s of measurement. The server comparison below used one run per configuration.
+The first row comes from the sample. The other rows come from the running services.
+
+| Measurement | Before · wsgiref | After · Gunicorn |
+|---|---:|---:|
+| Downstream wait, 50 concurrent requests, p99 | 1,094 ms | 61.7 ms (256 threads) |
+| Market Data with 200 open streams, HTTP p95 | 12.7 ms | 2.4 ms |
+| HTTP throughput alongside those streams | 1,121 req/s | 6,393 req/s |
+| Container stop without open streams | 10.23 s, forced | 0.41–0.83 s, graceful |
+
+Gunicorn used 10–13 MB more per container. A disconnected stream released its thread within
+five seconds. Each connected stream still occupies a thread.
+
+**Would ASGI help?** Separate one-worker test apps compared Bottle/Gunicorn with FastAPI/Uvicorn
+on an Apple M3 in Docker. PostgreSQL held one million positions. Each flow ran in isolation.
+The table shows median results from three runs after a 10 s warm-up plus one refresh cycle for
+market data. Measurements lasted 30 s for orders and streams and 60 s for market data.
+
+| Target workload | Budget | WSGI | ASGI |
+|---|---|---:|---:|
+| 10,000 symbols every 5 s, simulated 200 ms provider | ≥98% on time, quote age p95 ≤6 s | 100%, 4.76 s | 100%, 4.76 s |
+| 50 concurrent order inserts with position updates | transaction p95 ≤500 ms | 85 ms | 96.8 ms |
+| 200 subscribers, 50 valuations/s each | delivery p95 ≤1 s | 6.52 ms | 6.74 ms |
+
+Both met every target. The async stack saved about 0.2 CPU cores across refresh and delivery,
+but used 41% more CPU per order. At 200 concurrent orders, p95 reached 617 ms on ASGI and
+147 ms on WSGI. The savings did not justify porting 22 endpoints. Revisit if stream demand
+or concurrency changes. For today's queue, measure POST to 202 and POST to first valuation
+separately. The transaction benchmark excludes both the queue and the downstream valuation.
+
+[Full report and commands](https://github.com/j-gulinski/trading-desk/blob/804ba0f770bbff60b66e18eb8d1e9fe3dc2f551e/docs/report.md) · [Decision criteria](https://github.com/j-gulinski/trading-desk/blob/804ba0f770bbff60b66e18eb8d1e9fe3dc2f551e/docs/decision_criteria.md) · [Thread results](https://github.com/j-gulinski/trading-desk/blob/804ba0f770bbff60b66e18eb8d1e9fe3dc2f551e/benchmark/results/threads-check/summary.md) · [Core results and ranges](https://github.com/j-gulinski/trading-desk/blob/804ba0f770bbff60b66e18eb8d1e9fe3dc2f551e/benchmark/results/core/summary.md)
 
 ## Limits
 

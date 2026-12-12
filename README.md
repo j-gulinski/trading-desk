@@ -45,6 +45,7 @@ binds to loopback. Use a separate Compose project and volume for experiments.
 ## Explore the code
 
 - [Architecture, pricing and recovery](docs/architecture.md) · [Database diagram](docs/data-model.md)
+- [WSGI and ASGI measurements and server choice](docs/architecture.md#wsgi-and-asgi)
 - [Provider inputs](docs/architecture.md#provider-inputs) · [HTTP and event contracts](docs/api.md) · [Development and troubleshooting](docs/development.md)
 
 Six Bottle services share PostgreSQL. React receives updates over server-sent events.
