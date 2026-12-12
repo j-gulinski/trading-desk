@@ -4,6 +4,8 @@ export const MarketFeedContext = createContext(null)
 
 export const ValuationFeedContext = createContext(null)
 
+export const TradeFeedContext = createContext(null)
+
 function useFeed(context, label) {
   const feed = useContext(context)
   if (feed == null) throw new Error(`${label} feed must be used inside FeedProvider`)
@@ -16,4 +18,8 @@ export function useMarketFeedContext() {
 
 export function useValuationFeedContext() {
   return useFeed(ValuationFeedContext, 'Valuation')
+}
+
+export function useTradeFeedContext() {
+  return useFeed(TradeFeedContext, 'Trade')
 }

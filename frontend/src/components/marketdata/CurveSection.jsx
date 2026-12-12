@@ -13,7 +13,7 @@ import {
   curveTitle,
   indexTenorText,
 } from '../../domain/curves.js'
-import { formatClockTime, formatLongDate } from '../../domain/formatting.js'
+import { formatClockTime, formatLongDate, formatRate } from '../../domain/formatting.js'
 
 function CurveLegendRow({ curve, color }) {
   const text = CURVE_TEXT[curve.name]
@@ -67,7 +67,7 @@ function PointInspector({ curve, point, raw, rawLoading, onLoadRaw }) {
       <div className="curve-inspector__head">
         <strong>{title}</strong>
         <span>{point.label}</span>
-        <span className="curve-inspector__rate">{point.rate.toFixed(4)}%</span>
+        <span className="curve-inspector__rate">{formatRate(point.rate)}%</span>
         {point.derived && (
           <span className="curve-inspector__derived">DERIVED</span>
         )}

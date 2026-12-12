@@ -12,10 +12,13 @@ from dataclasses import replace
 from datetime import datetime, time as day_time, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from desk_domain.providers import TWELVE_DATA
 from desk_runtime.functions import utcnow
+from desk_runtime.logging_config import get_logger
 
-from market_data_service import quote_store
+from market_data_service import quote_board, quote_store
 from market_data_service.providers.base import ProviderDataError
 from market_data_service.providers.twelve_data.client import TwelveDataClient
 from market_data_service.providers.twelve_data.normalizer import (
@@ -25,22 +28,18 @@ from market_data_service.providers.twelve_data.normalizer import (
 )
 from market_data_service.config import (
     FRESHNESS_THRESHOLD_MULTIPLIER,
-    PROVIDER_ACTIVE_WINDOW_SECONDS,
-    TWELVE_DATA_API_KEY,
-    TWELVE_DATA_BUDGET_PER_MINUTE,
-    TWELVE_DATA_DAILY_BUDGET,
-    TWELVE_DATA_POLL_SECONDS,
-    TWELVE_DATA_PROVIDER_LIMIT_PER_DAY,
-    TWELVE_DATA_PROVIDER_LIMIT_PER_MINUTE,
     TRANSIENT_ERROR_BACKOFF_SECONDS,
+    settings,
 )
 from market_data_service.provider_runtime import ProviderRuntime
 from market_data_service.symbol_quote_feed import SymbolQuoteFeed
 
+log = get_logger(settings.runtime.service_name)
+
 # one time_series request returns at most this many bars and costs one credit per symbol
 # whatever its size
 TIME_SERIES_MAX_BARS = 5000
-# bars read for a symbol that has no stored minute yet
+# bars read for a symbol without an accepted minute (first poll after start or after it is served)
 FIRST_READ_BARS = 60
 # market_state names of pairs; an equity uses the exchange named in its time_series meta
 PAIR_MARKETS = {"FX": "PHYSICAL CURRENCY", "COMMODITY": "COMMODITY"}
@@ -50,7 +49,7 @@ MARKET_STATE_MAX_SECONDS = 3600
 
 
 def bars_to_read(since, now):
-    """Bars that cover every minute after the last stored one, plus the still-open minute."""
+    """Bars that cover every minute after the last accepted one, plus the still-open minute."""
     if since is None:
         return FIRST_READ_BARS
     minutes = math.ceil((now - since).total_seconds() / 60)
@@ -58,7 +57,7 @@ def bars_to_read(since, now):
 
 
 def unseen_bars(bars, since):
-    """Closed bars after the last stored minute, oldest first; without one, the newest again.
+    """Closed bars after the last accepted minute, oldest first; without one, the newest again.
 
     Repeating the newest bar keeps the board's received time and market state current while
     the market is closed; the stream's consumers drop it by its unchanged provider time.
@@ -124,7 +123,6 @@ class TwelveDataFeed(SymbolQuoteFeed):
         self._zones = {}          # symbol -> exchange time zone, for the trading day
         self._market_open = {}    # market_state name -> is_market_open
         self._state_due = 0.0     # monotonic time of the next market_state read
-        self._since = {}          # symbol -> newest stored minute, read before each batch
         self._closes = {}         # symbol -> carried previous-close state
 
     def fetch(self, entries):
@@ -132,9 +130,11 @@ class TwelveDataFeed(SymbolQuoteFeed):
             self.client.provider_symbol(entry.symbol, entry.asset_class): entry
             for entry in entries
         }
-        self._since = quote_store.latest_observations(self.provider, [e.symbol for e in entries])
         now = utcnow()
-        outputsize = max(bars_to_read(self._since.get(entry.symbol), now) for entry in entries)
+        outputsize = max(
+            bars_to_read(quote_board.accepted_provider_time(self.provider, entry.symbol), now)
+            for entry in entries
+        )
         payload = self.client.time_series(list(symbols), outputsize)
         if len(symbols) == 1:
             payload = {next(iter(symbols)): payload}
@@ -152,23 +152,32 @@ class TwelveDataFeed(SymbolQuoteFeed):
         return payloads
 
     def normalize(self, entry, payload, received_at):
-        return self.normalize_all(entry, payload, received_at)[-1]
-
-    def normalize_all(self, entry, payload, received_at):
         bars = normalize_closed_bars(entry.symbol, entry.asset_class, entry.currency, payload, received_at)
         if not bars:
             raise ProviderDataError(TWELVE_DATA, f"no closed bar for {entry.symbol}")
-        fresh = unseen_bars(bars, self._since.get(entry.symbol))
+        fresh = unseen_bars(bars, quote_board.accepted_provider_time(self.provider, entry.symbol))
         zone = self._zones.get(entry.symbol, timezone.utc)
         carried = self._closes.get(entry.symbol) or self._carried_from_history(entry, fresh[0], zone)
-        stamped, self._closes[entry.symbol] = with_previous_close(fresh, zone, carried)
+        stamped, closes = with_previous_close(fresh, zone, carried)
+        if carried is not None:
+            self._closes[entry.symbol] = closes
         return stamped
 
     def _carried_from_history(self, entry, first_bar, zone):
-        """The previous trading day's last stored close, before this feed has seen a day change."""
+        """The previous trading day's last stored close, before this feed has seen a day change.
+
+        The one database read on the poll thread, at a symbol's first poll after start or after
+        it is served. When quote history cannot be read, returns None: these bars go out without
+        a previous close and the next poll reads history again.
+        """
         day = (first_bar.provider_timestamp - BAR_LENGTH).astimezone(zone).date()
         day_start = datetime.combine(day, day_time(0), tzinfo=zone).astimezone(timezone.utc)
-        previous = quote_store.last_price_before(self.provider, entry.symbol, day_start)
+        try:
+            previous = quote_store.last_price_before(self.provider, entry.symbol, day_start)
+        except SQLAlchemyError as error:
+            log.warning("previous_close_unavailable", provider=self.provider, symbol=entry.symbol,
+                        error=type(error).__name__)
+            return None
         return day, previous, None
 
     def _refresh_market_state(self):
@@ -187,8 +196,8 @@ class TwelveDataFeed(SymbolQuoteFeed):
     def _paced_interval(self):
         symbols = max(1, len(self.entries()))
         return max(
-            TWELVE_DATA_POLL_SECONDS,
-            round(PROVIDER_ACTIVE_WINDOW_SECONDS * symbols / TWELVE_DATA_DAILY_BUDGET),
+            settings.twelve_data_poll_seconds,
+            round(settings.provider_active_window_seconds * symbols / settings.twelve_data_daily_budget),
         )
 
     def cadence_seconds(self, entry):
@@ -210,11 +219,9 @@ class TwelveDataFeed(SymbolQuoteFeed):
 
     def poll_round(self, entries):
         due = self.schedule.due_entries(entries)
-        for start in range(0, len(due), TWELVE_DATA_BUDGET_PER_MINUTE):
-            chunk = due[start:start + TWELVE_DATA_BUDGET_PER_MINUTE]
-            if self.runtime.cooldown_seconds_left() > 0 or self.runtime.acquire(len(chunk)) is not None:
-                break
-            ticks, _ = self.poll(chunk)
+        for start in range(0, len(due), settings.twelve_data_budget_per_minute):
+            chunk = due[start:start + settings.twelve_data_budget_per_minute]
+            ticks, _, _ = self.runtime.budgeted_call(lambda: self.poll(chunk), cost=len(chunk))
             if ticks is None:
                 break
             # spread the chunk's next due-times across the interval
@@ -224,14 +231,6 @@ class TwelveDataFeed(SymbolQuoteFeed):
 
     def minute_bars(self, entry, count):
         """The last `count` closed one-minute bars as quotes, oldest first; (bars, error, http_status)."""
-        if not self.enabled:
-            return None, f"{self.provider} is disabled: no API key configured", 503
-        unavailable = self.runtime.unavailable()
-        if unavailable is not None:
-            return None, unavailable, 503
-        refusal = self.runtime.acquire()
-        if refusal is not None:
-            return None, refusal, 429
         provider_symbol = self.client.provider_symbol(entry.symbol, entry.asset_class)
         # one bar more than asked, because the newest one is usually still open
         outputsize = min(count + 1, TIME_SERIES_MAX_BARS)
@@ -242,9 +241,9 @@ class TwelveDataFeed(SymbolQuoteFeed):
                 entry.symbol, entry.asset_class, entry.currency, payload, utcnow(),
             )
 
-        bars, error = self.runtime.guarded(fetch, "minute_bars_unavailable", symbol=entry.symbol)
+        bars, error, status = self.runtime.call(fetch, "minute_bars_unavailable", symbol=entry.symbol)
         if bars is None:
-            return None, error, 429 if self.runtime.status() == "RATE_LIMITED" else 502
+            return None, error, status
         return bars[-count:], None, 200
 
     def search(self, query):
@@ -262,16 +261,16 @@ class TwelveDataFeed(SymbolQuoteFeed):
         }
 
     def strategy(self):
-        on_pace = self.runtime.budget.credits_left_today() >= 1
+        on_pace = self.runtime.credits_left_today() >= 1
         cadence = self._paced_interval()
         entries = self.entries()
         symbols = len(entries)
         due = self.schedule.due_entries(entries)
-        next_cost = min(len(due), TWELVE_DATA_BUDGET_PER_MINUTE) if due else 1
+        next_cost = min(len(due), settings.twelve_data_budget_per_minute) if due else 1
         schedule_wait = self.schedule.next_due_seconds(entries)
         next_batch = (
             None if schedule_wait is None
-            else max(schedule_wait, self.runtime.budget.wait_seconds(next_cost))
+            else max(schedule_wait, self.runtime.budget_wait_seconds(next_cost))
         )
         if next_batch is None:
             description = "no symbols on the daily ledger"
@@ -284,9 +283,9 @@ class TwelveDataFeed(SymbolQuoteFeed):
             description += " — holding for daily pace"
         return {
             "mode": "BATCHED_DAILY_LEDGER",
-            "poll_seconds": TWELVE_DATA_POLL_SECONDS,
-            "batch_size": TWELVE_DATA_BUDGET_PER_MINUTE,
-            "daily_budget": TWELVE_DATA_DAILY_BUDGET,
+            "poll_seconds": settings.twelve_data_poll_seconds,
+            "batch_size": settings.twelve_data_budget_per_minute,
+            "daily_budget": settings.twelve_data_daily_budget,
             "current_cadence_seconds": cadence,
             "next_batch_seconds": next_batch,
             "symbol_count": symbols,
@@ -299,11 +298,11 @@ feed = TwelveDataFeed(
     TWELVE_DATA,
     ProviderRuntime(
         TWELVE_DATA,
-        bool(TWELVE_DATA_API_KEY),
-        per_minute=TWELVE_DATA_BUDGET_PER_MINUTE,
-        per_day=TWELVE_DATA_DAILY_BUDGET,
-        provider_minute_limit=TWELVE_DATA_PROVIDER_LIMIT_PER_MINUTE,
-        provider_daily_limit=TWELVE_DATA_PROVIDER_LIMIT_PER_DAY,
+        bool(settings.twelve_data_api_key),
+        per_minute=settings.twelve_data_budget_per_minute,
+        per_day=settings.twelve_data_daily_budget,
+        provider_minute_limit=settings.twelve_data_provider_limit_per_minute,
+        provider_daily_limit=settings.twelve_data_provider_limit_per_day,
     ),
-    TwelveDataClient(TWELVE_DATA_API_KEY),
+    TwelveDataClient(settings.twelve_data_api_key),
 )

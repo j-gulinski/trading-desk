@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 const MIN_RETRY_DELAY_MS = 1000
 
-export function usePolling(fetchFn, { intervalMs = 5000 } = {}) {
+export function usePolling(fetchFn, { intervalMs }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(true)

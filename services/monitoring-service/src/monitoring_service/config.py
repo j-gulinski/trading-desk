@@ -1,8 +1,7 @@
-from desk_runtime.config import SERVICE_PORTS, SERVICE_URLS
-from desk_runtime.config import LOG_DIR
+import os
+from dataclasses import dataclass
 
-SERVICE_NAME = "monitoring-service"
-PORT = SERVICE_PORTS[SERVICE_NAME]
+from desk_runtime.config import EnvReader, RuntimeSettings, read_runtime_settings, service_url
 
 POLL_INTERVAL_SECONDS = 5
 
@@ -13,8 +12,31 @@ LOG_WARM_START_TAIL_BYTES = 64_000
 
 # Own health is reported from local state; polling itself over HTTP would spend one
 # of this process's own handler threads on every cycle.
-TARGETS = {
-    name: url + "/health"
-    for name, url in SERVICE_URLS.items()
-    if name != SERVICE_NAME
-}
+MONITORED_SERVICES = (
+    ("market-data-service", 8001),
+    ("pricing-service", 8002),
+    ("books-service", 8004),
+    ("blotter-service", 8006),
+    ("trade-action-service", 8008),
+)
+
+
+@dataclass(frozen=True)
+class Settings:
+    runtime: RuntimeSettings
+    targets: dict
+    degraded_p95_ms: float
+
+
+def load_settings(environ=os.environ):
+    env = EnvReader(environ)
+    loaded = Settings(
+        runtime=read_runtime_settings(env, "monitoring-service", 8003),
+        targets={name: service_url(env, name, port) for name, port in MONITORED_SERVICES},
+        degraded_p95_ms=env.number("DEGRADED_P95_MS", 1000.0, minimum=0),
+    )
+    env.finish()
+    return loaded
+
+
+settings = load_settings()

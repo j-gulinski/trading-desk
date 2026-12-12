@@ -1,17 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useMarketFeedContext } from '../../providers/feedContext.js'
 import { useElapsedTime } from '../../hooks/useElapsedTime.js'
-import { usePolling } from '../../hooks/usePolling.js'
+import { useProviders } from '../../hooks/useProviders.js'
 import { useTableState } from '../../hooks/useTableState.js'
 import { useWatchlist } from '../../hooks/useWatchlist.js'
-import { apiGet } from '../../services/apiClient.js'
-import { endpoints } from '../../services/endpoints.js'
 import {
   DEFAULT_MARKET_COLUMNS,
   DEFAULT_MARKET_SORT,
   MARKET_COLUMNS,
   MARKET_FALLBACK_SORT,
-  PROVIDERS_POLL_INTERVAL_MS,
 } from '../../config/marketData.js'
 import {
   boardInstruments,
@@ -109,10 +106,7 @@ export default function MarketData() {
   const watchlist = useWatchlist()
   const { now } = useElapsedTime()
   const { activePanel } = usePanelCoordinator()
-  const providersPoll = usePolling(
-    ({ signal }) => apiGet(endpoints.marketData.providers, { signal }),
-    { intervalMs: PROVIDERS_POLL_INTERVAL_MS },
-  )
+  const providersPoll = useProviders()
   const strategies = providerStrategiesOf(providersPoll.data)
 
   const [activeClass, setActiveClass] = useState(null)

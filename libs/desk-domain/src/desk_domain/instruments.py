@@ -7,6 +7,7 @@ attributes are this contract. JSON dicts exist only at the HTTP/DB edge
 
 from abc import ABC, abstractmethod
 from decimal import Decimal
+from enum import Enum
 
 from desk_domain.pricing import OPTION_MODELS
 from desk_pricing.bond import bond_pv
@@ -19,16 +20,17 @@ DEFAULT_VOLATILITY = 0.22
 IRS_PAYMENTS_PER_YEAR = {"3M": 4, "6M": 2}
 
 CURVE_FIELDS = ("discount_curve",)
-_EDGE_KEYS = frozenset({"asset_class", "currency", "settlement_currency", "model"})
+
+
+class PricePolicy(str, Enum):
+    """The trade and close prices an instrument class accepts."""
+    POSITIVE = "POSITIVE"
+    NON_NEGATIVE = "NON_NEGATIVE"
+    SIGNED = "SIGNED"
 
 
 def _field(name, label, kind, **rules):
     return {"name": name, "label": label, "type": kind, **rules}
-
-
-def _remainder(data, *names):
-    skip = _EDGE_KEYS | set(names)
-    return {key: value for key, value in (data or {}).items() if key not in skip}
 
 
 def _usable_curve(curve):
@@ -65,7 +67,7 @@ class FinancialInstrument(ABC):
     whole_quantity = False
     fixed_quantity = None
     allowed_sides = ("BUY", "SELL")
-    allows_negative_price = False
+    price_policy = PricePolicy.POSITIVE
     multiplier = 1
     size_term = None
 
@@ -75,13 +77,10 @@ class FinancialInstrument(ABC):
     def __init__(self, symbol="", currency="USD"):
         self.symbol = symbol
         self.currency = currency
-        self.extras = {}
 
     @classmethod
     def from_dict(cls, symbol, data):
-        inst = cls(symbol, (data or {}).get("currency", "USD"))
-        inst.extras = _remainder(data)
-        return inst
+        return cls(symbol, (data or {}).get("currency", "USD"))
 
     @classmethod
     def has_field(cls, name):
@@ -112,6 +111,16 @@ class FinancialInstrument(ABC):
     def pricing(self):
         return {"model": self.model}
 
+    def quoted_price(self, price):
+        """A unit price in the convention the desk quotes this instrument in."""
+        return price
+
+    def position_size(self, quantity):
+        """Size of quantity units: the size term (face or notional) per unit, else the units."""
+        if quantity is None or self.size_term is None:
+            return quantity
+        return Decimal(str(getattr(self, self.size_term))) * quantity
+
     def derived(self):
         return {}
 
@@ -127,7 +136,6 @@ class FinancialInstrument(ABC):
             terms[self.underlying_field] = getattr(self, self.underlying_field, None)
         if self.has_field("settlement_currency"):
             terms["settlement_currency"] = self.currency
-        terms.update(self.extras)
         return terms
 
     def price(self, inputs):
@@ -204,7 +212,7 @@ class Bond(FinancialInstrument):
     @classmethod
     def from_dict(cls, symbol, data):
         data = dict(data or {})
-        inst = cls(
+        return cls(
             symbol,
             face_value=data["face_value"],
             coupon_rate=data["coupon_rate"],
@@ -213,11 +221,6 @@ class Bond(FinancialInstrument):
             discount_curve=data["discount_curve"],
             currency=data.get("settlement_currency") or data.get("currency", "USD"),
         )
-        inst.extras = _remainder(
-            data, "face_value", "coupon_rate", "maturity_years",
-            "payments_per_year", "discount_curve",
-        )
-        return inst
 
     @property
     def discount_curve(self):
@@ -234,6 +237,12 @@ class Bond(FinancialInstrument):
     def pricing(self):
         return {"model": self.model, "discount_curve": self.discount_curve}
 
+    def quoted_price(self, price):
+        """Bonds are quoted per 100 of face; price is the present value of the whole face."""
+        if price is None:
+            return None
+        return price / Decimal(str(self.face_value)) * 100
+
     def _value(self, spot, curve):
         return {"price": bond_pv(self.contract(), curve)}
 
@@ -247,7 +256,7 @@ class InterestRateSwap(FinancialInstrument):
     symbol_prefix = "IRS"
     fixed_quantity = 1
     allowed_sides = ("BUY",)
-    allows_negative_price = True
+    price_policy = PricePolicy.SIGNED
     size_term = "notional"
     curve_roles = {"discount_curve": ("DISCOUNT", "PROJECTION")}
     fields = (
@@ -283,7 +292,7 @@ class InterestRateSwap(FinancialInstrument):
     @classmethod
     def from_dict(cls, symbol, data):
         data = dict(data or {})
-        inst = cls(
+        return cls(
             symbol,
             direction=data["direction"],
             notional=data["notional"],
@@ -293,12 +302,6 @@ class InterestRateSwap(FinancialInstrument):
             discount_curve=data["discount_curve"],
             currency=data.get("settlement_currency") or data.get("currency", "USD"),
         )
-        inst.extras = _remainder(
-            data, "direction", "notional", "fixed_rate", "maturity_years",
-            "floating_rate_index_tenor", "discount_curve", "payments_per_year",
-            "pricing_approach",
-        )
-        return inst
 
     @property
     def discount_curve(self):
@@ -343,6 +346,7 @@ class EuropeanOption(FinancialInstrument):
     needs_quote = True
     needs_curve = any(spec["needs_curve"] for spec in OPTION_MODELS.values())
     whole_quantity = True
+    price_policy = PricePolicy.NON_NEGATIVE
     underlying_field = "underlying_symbol"
     underlying_asset_classes = ("EQUITY",)
     defaults = {"multiplier": 1, "volatility": DEFAULT_VOLATILITY}
@@ -376,7 +380,7 @@ class EuropeanOption(FinancialInstrument):
         model = data.get("model", cls.model)
         if model not in OPTION_MODELS:
             raise ValueError(f"unsupported pricing model {model} for {cls.asset_class}")
-        inst = cls(
+        return cls(
             symbol,
             option_type=data["option_type"],
             strike=data["strike"],
@@ -388,11 +392,6 @@ class EuropeanOption(FinancialInstrument):
             volatility=data.get("volatility", DEFAULT_VOLATILITY),
             currency=data.get("currency", "USD"),
         )
-        inst.extras = _remainder(
-            data, "option_type", "strike", "maturity_years", "underlying_symbol",
-            "multiplier", "discount_curve", "volatility",
-        )
-        return inst
 
     @property
     def discount_curve(self):

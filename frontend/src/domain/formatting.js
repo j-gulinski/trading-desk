@@ -1,11 +1,23 @@
+function elapsedUnits(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  const m = Math.floor(s / 60)
+  return { s, m, h: Math.floor(m / 60) }
+}
+
 export function formatElapsedTime(ms) {
   if (ms == null || Number.isNaN(ms)) return '—'
-  const s = Math.max(0, Math.floor(ms / 1000))
+  const { s, m, h } = elapsedUnits(ms)
   if (s < 60) return `${s}s ago`
-  const m = Math.floor(s / 60)
   if (m < 60) return `${m}m ago`
-  const h = Math.floor(m / 60)
   return `${h}h ago`
+}
+
+export function formatAge(ms) {
+  if (!Number.isFinite(ms)) return '—'
+  const { s, m, h } = elapsedUnits(ms)
+  if (s < 60) return `${s}s`
+  if (m < 60) return `${m}m ${s % 60}s`
+  return `${h}h ${m % 60}m`
 }
 
 const pad = (n, width = 2) => String(n).padStart(width, '0')
@@ -27,7 +39,7 @@ export function formatDateTime(ms, { millis = false } = {}) {
 
 const GROUP_SEPARATOR = ' '
 
-export function groupDigits(text) {
+function groupDigits(text) {
   return text.replace(/,/g, GROUP_SEPARATOR)
 }
 
@@ -90,4 +102,8 @@ export function formatPercent(value, decimals = 2) {
   const rounded = Number(value.toFixed(decimals))
   if (rounded === 0) return `${(0).toFixed(decimals)}%`
   return `${rounded > 0 ? '+' : '−'}${Math.abs(rounded).toFixed(decimals)}%`
+}
+
+export function formatRate(rate) {
+  return rate.toFixed(4)
 }

@@ -1,100 +1,16 @@
-from desk_runtime.config import SERVICE_PORTS
 import math
+import os
+from dataclasses import dataclass, field
 
-from desk_runtime.config import env_int, env_str
+from desk_runtime.config import EnvReader, RuntimeSettings, read_runtime_settings
 
-
-def _symbol_list(name, default):
-    return tuple(
-        symbol.strip().upper()
-        for symbol in env_str(name, default).split(",")
-        if symbol.strip()
-    )
-
-SERVICE_NAME = "market-data-service"
-PORT = SERVICE_PORTS[SERVICE_NAME]
-
-# Cross-provider budget policy.
-PROVIDER_BUDGET_USAGE_PERCENT = env_int("PROVIDER_BUDGET_USAGE_PERCENT", 90)
-PROVIDER_ACTIVE_WINDOW_HOURS = env_int("PROVIDER_ACTIVE_WINDOW_HOURS", 12)
-
-# Finnhub — US equity quotes and market status.
-FINNHUB_API_KEY = env_str("FINNHUB_API_KEY")
-FINNHUB_TIER1_POLL_SECONDS = env_int("FINNHUB_TIER1_POLL_SECONDS", 15)
-FINNHUB_TIER2_POLL_SECONDS = env_int("FINNHUB_TIER2_POLL_SECONDS", 60)
-FINNHUB_CLOSED_POLL_SECONDS = env_int("FINNHUB_CLOSED_POLL_SECONDS", 300)
-FINNHUB_PROVIDER_LIMIT_PER_MINUTE = env_int("FINNHUB_PROVIDER_LIMIT_PER_MINUTE", 60)
 FINNHUB_MARKET_STATUS_REFRESH_SECONDS = 600
 FINNHUB_PROVIDER_CLOCK_LAG_SECONDS = 60
 
-# Twelve Data — equity/FX/commodity quotes and catalog search.
-TWELVE_DATA_API_KEY = env_str("TWELVE_DATA_API_KEY")
-TWELVE_DATA_POLL_SECONDS = env_int("TWELVE_DATA_POLL_SECONDS", 900)
-TWELVE_DATA_PROVIDER_LIMIT_PER_DAY = env_int("TWELVE_DATA_PROVIDER_LIMIT_PER_DAY", 800)
-TWELVE_DATA_PROVIDER_LIMIT_PER_MINUTE = env_int(
-    "TWELVE_DATA_PROVIDER_LIMIT_PER_MINUTE", 8
-)
-
-# Alpha Vantage — US equity EOD and FX quotes.
-ALPHA_VANTAGE_API_KEY = env_str("ALPHA_VANTAGE_API_KEY")
-ALPHA_VANTAGE_PROVIDER_LIMIT_PER_DAY = env_int(
-    "ALPHA_VANTAGE_PROVIDER_LIMIT_PER_DAY", 25
-)
-ALPHA_VANTAGE_MIN_REQUEST_INTERVAL_SECONDS = env_int(
-    "ALPHA_VANTAGE_MIN_REQUEST_INTERVAL_SECONDS", 15
-)
-ALPHA_VANTAGE_FX_POLL_SECONDS = env_int("ALPHA_VANTAGE_FX_POLL_SECONDS", 12 * 3600)
-ALPHA_VANTAGE_EQUITY_STALE_SECONDS = env_int(
-    "ALPHA_VANTAGE_EQUITY_STALE_SECONDS", 5 * 24 * 3600
-)
-ALPHA_VANTAGE_FX_STALE_SECONDS = env_int(
-    "ALPHA_VANTAGE_FX_STALE_SECONDS", 26 * 3600
-)
-
-# NBP — PLN reference fixings and gold fixing.
-NBP_FIXING_SYMBOLS = _symbol_list("NBP_FIXING_SYMBOLS", "EURPLN,USDPLN,XAUPLN_G")
 NBP_GOLD_SYMBOL = "XAUPLN_G"
-NBP_WINDOW_START = (11, 45)
-NBP_WINDOW_END = (12, 20)
 
-# ECB — public reference-rate and yield-curve CSV sources.
-ECB_FIXING_SYMBOLS = _symbol_list("ECB_FIXING_SYMBOLS", "EURUSD,EURPLN")
-ECB_WINDOW_START = (15, 55)
-ECB_WINDOW_END = (16, 45)
-
-# FRED — authenticated time-series source.
-FRED_API_KEY = env_str("FRED_API_KEY")
-FRED_PROVIDER_LIMIT_PER_MINUTE = env_int("FRED_PROVIDER_LIMIT_PER_MINUTE", 120)
-
-# EIOPA — public monthly workbook source.
-EIOPA_REQUEST_BUDGET_PER_MINUTE = env_int("EIOPA_REQUEST_BUDGET_PER_MINUTE", 10)
 EIOPA_TIMEOUT_SECONDS = 60
 EIOPA_CURVE_REFETCH_SECONDS = 24 * 3600
-
-# Local storage and watchlist bounds.
-SNAPSHOT_RETENTION_DAYS = env_int("SNAPSHOT_RETENTION_DAYS", 90)
-MAX_ACTIVE_SYMBOLS = env_int("MAX_ACTIVE_SYMBOLS", 25)
-
-if not 1 <= PROVIDER_BUDGET_USAGE_PERCENT <= 100:
-    raise ValueError("PROVIDER_BUDGET_USAGE_PERCENT must be between 1 and 100")
-if not 1 <= PROVIDER_ACTIVE_WINDOW_HOURS <= 24:
-    raise ValueError("PROVIDER_ACTIVE_WINDOW_HOURS must be between 1 and 24")
-if EIOPA_REQUEST_BUDGET_PER_MINUTE < 1:
-    raise ValueError("EIOPA_REQUEST_BUDGET_PER_MINUTE must be positive")
-
-
-def _safe_budget(provider_limit):
-    if provider_limit < 1:
-        raise ValueError("provider limits must be positive")
-    return max(1, math.floor(provider_limit * PROVIDER_BUDGET_USAGE_PERCENT / 100))
-
-
-FINNHUB_BUDGET_PER_MINUTE = _safe_budget(FINNHUB_PROVIDER_LIMIT_PER_MINUTE)
-TWELVE_DATA_DAILY_BUDGET = _safe_budget(TWELVE_DATA_PROVIDER_LIMIT_PER_DAY)
-TWELVE_DATA_BUDGET_PER_MINUTE = _safe_budget(TWELVE_DATA_PROVIDER_LIMIT_PER_MINUTE)
-ALPHA_VANTAGE_DAILY_BUDGET = _safe_budget(ALPHA_VANTAGE_PROVIDER_LIMIT_PER_DAY)
-FRED_BUDGET_PER_MINUTE = _safe_budget(FRED_PROVIDER_LIMIT_PER_MINUTE)
-PROVIDER_ACTIVE_WINDOW_SECONDS = PROVIDER_ACTIVE_WINDOW_HOURS * 3600
 
 # Shared HTTP, reconciliation, freshness and failure policy.
 REQUEST_TIMEOUT_SECONDS = 10
@@ -106,14 +22,138 @@ AUTH_FAILURE_COOLDOWN_SECONDS = 300
 TRANSIENT_ERROR_BACKOFF_SECONDS = 10
 SYMBOL_SEARCH_CACHE_SECONDS = 600
 SYMBOL_SEARCH_RESULT_LIMIT = 10
+# A quote history range read reaches back at most this many minutes and returns at most this
+# many rows; one Twelve Data time_series request covers it.
+QUOTE_HISTORY_RANGE_LIMIT = 5000
+QUOTE_HISTORY_DEFAULT_LIMIT = 60
+QUOTE_HISTORY_MAX_LIMIT = 200
 
-# OfficialFixingFeed polling (NBP, ECB).
-OFFICIAL_FIXING_FEED_WINDOW_RETRY_SECONDS = 300
-OFFICIAL_FIXING_FEED_CONFIRM_SECONDS = 3600
-OFFICIAL_FIXING_FEED_LOOP_SLEEP_SECONDS = 15
-OFFICIAL_FIXING_FEED_PUBLICATION_GRACE_SECONDS = 4 * 3600
+# Poll jobs. A symbol feed looks at its schedule every second: symbols join the served set and
+# manual refreshes push due times back from other threads.
+QUOTE_FEED_RECHECK_SECONDS = 1
+FAILED_JOB_RETRY_SECONDS = 5
+
+# Background writers: board rows and snapshots are written at least this often after a tick,
+# provider request counts and provider audits after a request.
+QUOTE_WRITER_FLUSH_SECONDS = 0.25
+PROVIDER_WRITER_FLUSH_SECONDS = 1.0
+
+# OfficialFixingFeed polling (NBP, ECB). The job looks every 15 s: a manual refresh from another
+# thread pushes the next round back.
+OFFICIAL_FIXING_FEED_INTERVAL_SECONDS = 3600
+OFFICIAL_FIXING_FEED_RECHECK_SECONDS = 15
 
 # CurveFeed defaults.
-CURVE_FEED_LOOP_SLEEP_SECONDS = 15
-CURVE_REFETCH_SECONDS = env_int("CURVE_REFETCH_SECONDS", 6 * 3600)
+CURVE_FEED_RECHECK_SECONDS = 15
 CURVE_RETRY_SECONDS = 900
+
+
+@dataclass(frozen=True)
+class Settings:
+    runtime: RuntimeSettings
+
+    # Cross-provider budget policy.
+    provider_budget_usage_percent: int
+    provider_active_window_hours: int
+
+    # Finnhub: US equity quotes and market status.
+    finnhub_api_key: str | None = field(repr=False)
+    finnhub_tier1_poll_seconds: int
+    finnhub_tier2_poll_seconds: int
+    finnhub_closed_poll_seconds: int
+    finnhub_provider_limit_per_minute: int
+
+    # Twelve Data: equity/FX/commodity quotes and catalog search.
+    twelve_data_api_key: str | None = field(repr=False)
+    twelve_data_poll_seconds: int
+    twelve_data_provider_limit_per_day: int
+    twelve_data_provider_limit_per_minute: int
+
+    # NBP and ECB: official reference fixings.
+    nbp_fixing_symbols: tuple
+    ecb_fixing_symbols: tuple
+
+    # FRED: authenticated time-series source.
+    fred_api_key: str | None = field(repr=False)
+    fred_provider_limit_per_minute: int
+
+    # EIOPA: public monthly workbook source.
+    eiopa_request_budget_per_minute: int
+
+    # Local storage, watchlist bounds and curve refresh.
+    snapshot_retention_days: int
+    max_active_symbols: int
+    curve_refetch_seconds: int
+
+    def _safe_budget(self, provider_limit):
+        return max(1, math.floor(provider_limit * self.provider_budget_usage_percent / 100))
+
+    @property
+    def finnhub_budget_per_minute(self):
+        return self._safe_budget(self.finnhub_provider_limit_per_minute)
+
+    @property
+    def twelve_data_daily_budget(self):
+        return self._safe_budget(self.twelve_data_provider_limit_per_day)
+
+    @property
+    def twelve_data_budget_per_minute(self):
+        return self._safe_budget(self.twelve_data_provider_limit_per_minute)
+
+    @property
+    def fred_budget_per_minute(self):
+        return self._safe_budget(self.fred_provider_limit_per_minute)
+
+    @property
+    def provider_active_window_seconds(self):
+        return self.provider_active_window_hours * 3600
+
+
+def _symbol_list(env, name, default):
+    return tuple(
+        symbol.strip().upper()
+        for symbol in env.text(name, default).split(",")
+        if symbol.strip()
+    )
+
+
+def load_settings(environ=os.environ):
+    env = EnvReader(environ)
+
+    def positive(name, default):
+        return env.integer(name, default, minimum=1)
+
+    loaded = Settings(
+        runtime=read_runtime_settings(env, "market-data-service", 8001),
+        provider_budget_usage_percent=env.integer(
+            "PROVIDER_BUDGET_USAGE_PERCENT", 90, minimum=1, maximum=100
+        ),
+        provider_active_window_hours=env.integer(
+            "PROVIDER_ACTIVE_WINDOW_HOURS", 12, minimum=1, maximum=24
+        ),
+        finnhub_api_key=env.text("FINNHUB_API_KEY"),
+        finnhub_tier1_poll_seconds=positive("FINNHUB_TIER1_POLL_SECONDS", 15),
+        finnhub_tier2_poll_seconds=positive("FINNHUB_TIER2_POLL_SECONDS", 60),
+        finnhub_closed_poll_seconds=positive("FINNHUB_CLOSED_POLL_SECONDS", 300),
+        finnhub_provider_limit_per_minute=positive("FINNHUB_PROVIDER_LIMIT_PER_MINUTE", 60),
+        twelve_data_api_key=env.text("TWELVE_DATA_API_KEY"),
+        # 0 leaves pacing to the daily budget alone.
+        twelve_data_poll_seconds=env.integer("TWELVE_DATA_POLL_SECONDS", 900, minimum=0),
+        twelve_data_provider_limit_per_day=positive("TWELVE_DATA_PROVIDER_LIMIT_PER_DAY", 800),
+        twelve_data_provider_limit_per_minute=positive(
+            "TWELVE_DATA_PROVIDER_LIMIT_PER_MINUTE", 8
+        ),
+        nbp_fixing_symbols=_symbol_list(env, "NBP_FIXING_SYMBOLS", "EURPLN,USDPLN,XAUPLN_G"),
+        ecb_fixing_symbols=_symbol_list(env, "ECB_FIXING_SYMBOLS", "EURUSD,EURPLN"),
+        fred_api_key=env.text("FRED_API_KEY"),
+        fred_provider_limit_per_minute=positive("FRED_PROVIDER_LIMIT_PER_MINUTE", 120),
+        eiopa_request_budget_per_minute=positive("EIOPA_REQUEST_BUDGET_PER_MINUTE", 10),
+        snapshot_retention_days=env.integer("SNAPSHOT_RETENTION_DAYS", 90, minimum=0),
+        max_active_symbols=env.integer("MAX_ACTIVE_SYMBOLS", 25, minimum=0),
+        curve_refetch_seconds=env.integer("CURVE_REFETCH_SECONDS", 6 * 3600, minimum=0),
+    )
+    env.finish()
+    return loaded
+
+
+settings = load_settings()

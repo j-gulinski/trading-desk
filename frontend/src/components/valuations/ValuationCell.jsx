@@ -12,7 +12,7 @@ import { instrumentLabelOf } from '../../domain/contracts.js'
 import MoneyCell from '../tables/MoneyCell.jsx'
 
 function currentValueText(valuation) {
-  const amount = formatMarkAmount(valuation, valuation.price)
+  const amount = formatMarkAmount(valuation, valuation.quotedPrice)
   const unit = priceUnitLabelOf(valuation)
   return amount === '—' || !unit ? amount : `${amount} ${unit}`
 }
@@ -53,17 +53,9 @@ export default function ValuationCell({ column, row }) {
         />
       )
     case 'unrealized':
-      return valuation.closed
-        ? '—'
-        : (
-            <MoneyCell
-              value={valuation.unrealizedPnl}
-              currency={valuation.currency}
-              signed
-            />
-          )
+      return <MoneyCell value={valuation.unrealizedPnl} currency={valuation.currency} signed />
     case 'return':
-      return valuation.closed ? '—' : formatPercent(valuation.returnPercent)
+      return formatPercent(valuation.returnPercent)
     case 'updated':
       return formatClockTime(valuation.valuationTimeMs, { millis: true })
     case 'valuation':

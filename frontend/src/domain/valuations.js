@@ -32,6 +32,7 @@ export function valuationOf(data) {
     realizedPnl: toNum(data.realized_pnl),
     returnPercent: toNum(data.return_percent),
     price: toNum(payload.current_price ?? payload.close_price),
+    quotedPrice: toNum(data.quoted_price),
     closed: payload.final === true,
     marketDataProvider: data.market_data_provider ?? null,
     marketDataTimestampMs: toTime(data.market_data_timestamp),
@@ -42,7 +43,6 @@ export function valuationOf(data) {
     curveMoveBps: toNum(payload.curve_move_bps),
     status: typeof payload.status === 'string' ? payload.status : null,
     staleAtMs: toTime(payload.stale_at),
-    faceValue: toNum(payload.face_value),
     contractTerms: payload.contract_terms && typeof payload.contract_terms === 'object'
       ? payload.contract_terms
       : null,
@@ -66,7 +66,9 @@ export function bookRiskOf(data) {
     bookWindowReturn: toNum(data.book_window_return),
     bookWindowPnl: toNum(data.book_window_pnl),
     beta: toNum(data.beta),
-    dollarBeta: toNum(data.dollar_beta),
+    marketWindowReturn: toNum(data.market_window_return),
+    marketWindowPnl: toNum(data.market_window_pnl),
+    pnlPerPercent: toNum(data.pnl_per_percent),
     rSquared: toNum(data.r_squared),
     capitalBase: toNum(data.capital_base),
     observations: toNum(data.observations) ?? 0,
@@ -155,18 +157,24 @@ function mergeValuation(previous, update) {
 
 export function mergeValuations(previous, updates) {
   let valuations = previous
-  let accepted = false
+  let finalized = false
 
   for (const update of updates) {
     const current = valuations[update.id]
     const merged = mergeValuation(current, update)
     if (merged === current) continue
     if (valuations === previous) valuations = { ...valuations }
+    if (merged.closed) delete valuations[update.id] // Keep finals in close order.
     valuations[update.id] = merged
-    accepted = true
+    finalized ||= merged.closed
   }
 
-  return accepted ? valuations : previous
+  // A short tail bridges the close event and the Blotter refresh.
+  if (finalized) {
+    const finals = Object.values(valuations).filter((row) => row.closed)
+    for (const row of finals.slice(0, -50)) delete valuations[row.id]
+  }
+  return valuations
 }
 
 export function statusOf(valuation, now) {
@@ -176,12 +184,12 @@ export function statusOf(valuation, now) {
 }
 
 export function valuationRowsOf(valuations, now) {
-  return valuations.map((valuation) => ({ valuation, status: statusOf(valuation, now) }))
+  return valuations.filter((v) => !v.closed)
+    .map((valuation) => ({ valuation, status: statusOf(valuation, now) }))
 }
 
 function accumulate(target, row) {
-  if (row.valuation.closed) target.closed += 1
-  else target.open += 1
+  target.open += 1
   if (row.status === 'LIVE') target.live += 1
   else if (row.status === 'MARKET_CLOSED') target.marketClosed += 1
   else if (row.status === 'STALE') target.stale += 1
@@ -189,9 +197,7 @@ function accumulate(target, row) {
 
 export function summarizeValuations(rows) {
   const summary = {
-    total: rows.length,
     open: 0,
-    closed: 0,
     live: 0,
     marketClosed: 0,
     stale: 0,
@@ -226,41 +232,17 @@ export function bookRisksOf(rows, riskMetrics = {}) {
         id,
         name: valuation.bookName ?? formatShortId(valuation.bookId),
         assetClass: valuation.assetClass,
-        trades: 0,
+        ...riskMetrics[id],
         open: 0,
-        closed: 0,
         live: 0,
         marketClosed: 0,
         stale: 0,
-        alpha: null,
-        beta: null,
       }
       books.set(id, book)
     }
 
-    book.trades += 1
     if (book.assetClass !== valuation.assetClass) book.assetClass = 'MIXED'
     accumulate(book, row)
-  }
-
-  for (const [id, book] of books) {
-    const metric = riskMetrics[id]
-    if (!metric) continue
-    book.alpha = metric.alpha
-    book.alphaWindowReturn = metric.alphaWindowReturn
-    book.alphaWindowPnl = metric.alphaWindowPnl
-    book.bookWindowReturn = metric.bookWindowReturn
-    book.bookWindowPnl = metric.bookWindowPnl
-    book.benchmarkWindowReturn = metric.benchmarkWindowReturn
-    book.beta = metric.beta
-    book.dollarBeta = metric.dollarBeta
-    book.rSquared = metric.rSquared
-    book.capitalBase = metric.capitalBase
-    book.riskStatus = metric.status
-    book.riskObservations = metric.observations
-    book.riskMinimumObservations = metric.minimumObservations
-    book.riskWindow = metric.window
-    book.benchmark = metric.benchmark
   }
 
   return Array.from(books.values()).sort((a, b) => a.name.localeCompare(b.name))
@@ -286,12 +268,11 @@ function structuralValueOf(valuation, column) {
 function snapshotValueOf(row, column) {
   const { valuation } = row
   let value = null
-  if (column === 'price') return valuation.price
+  if (column === 'price') return valuation.quotedPrice
   if (column === 'fairValue') value = valuation.fairValue
   else if (column === 'notional') value = valuation.notional
-  if (column === 'return') return valuation.closed ? null : valuation.returnPercent
-  if (column === 'unrealized') value = valuation.closed ? null : valuation.unrealizedPnl
-  else if (column === 'realized') value = valuation.realizedPnl
+  if (column === 'return') return valuation.returnPercent
+  if (column === 'unrealized') value = valuation.unrealizedPnl
   if (column === 'updated') return valuation.valuationTimeMs
   if (column === 'valuation') return STATUS_RANK[row.status] ?? null
   return value == null ? null : [valuation.currency ?? '', value]
@@ -313,4 +294,9 @@ export function sortValuationRows(rows, sort) {
     },
     tieBreak: (a, b) => a.valuation.tradeRef.localeCompare(b.valuation.tradeRef),
   })
+}
+
+export function pnlToneOf(value) {
+  if (value == null) return 'default'
+  return value >= 0 ? 'pos' : 'neg'
 }

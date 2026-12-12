@@ -1,11 +1,17 @@
 import uuid
+from dataclasses import dataclass
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import DataError, IntegrityError
 
 from desk_runtime.db import session_scope
 from desk_runtime.functions import utcnow
+from desk_runtime.logging_config import get_logger
 from desk_domain.models import MarketDataSnapshot, MarketDataSpotPrice, Trade
 from desk_domain.quotes import quote_market, quote_name
+from market_data_service.config import settings
+
+log = get_logger(settings.runtime.service_name)
 
 PRICE_FIELDS = ("bid", "ask", "last", "mid")
 QUOTE_FIELDS = PRICE_FIELDS + (
@@ -22,64 +28,108 @@ BOARD_EXTRA_FIELDS = ("previous_close",)
 CLASSIFIER_FIELDS = ("stale_after_seconds", "closed_stale_after_seconds", "market_open")
 
 
-def store_quote(quote, classifier):
-    """Upserts the board row, snapshotting each new price or provider time; False if older."""
+@dataclass(frozen=True)
+class BoardWrite:
+    """The quotes of one provider:symbol accepted since its last write, oldest first, with their
+    freshness classifier; no quotes removes the board row."""
+
+    provider: str
+    symbol: str
+    quotes: tuple = ()
+    classifier: dict | None = None
+
+
+def board_clocks():
+    """(provider_timestamp, received_at) of every stored board row, by (provider, symbol)."""
     with session_scope() as session:
-        row = (
-            session.query(MarketDataSpotPrice)
-            .filter_by(provider=quote.provider, symbol=quote.symbol)
-            .with_for_update()
-            .one_or_none()
+        rows = session.query(
+            MarketDataSpotPrice.provider,
+            MarketDataSpotPrice.symbol,
+            MarketDataSpotPrice.provider_timestamp,
+            MarketDataSpotPrice.received_at,
         )
-        if row is not None:
-            older_provider_clock = (
-                row.provider_timestamp is not None
-                and (
-                    quote.provider_timestamp is None
-                    or quote.provider_timestamp < row.provider_timestamp
-                )
-            )
-            older_receive_clock = (
-                quote.provider_timestamp == row.provider_timestamp
-                and row.received_at is not None
-                and quote.received_at <= row.received_at
-            )
-            if older_provider_clock or older_receive_clock:
-                return False
-        new_observation = row is None or any(
-            getattr(row, field) != getattr(quote, field) for field in PRICE_FIELDS
-        ) or (
-            quote.provider_timestamp is not None
-            and (row.provider_timestamp is None or quote.provider_timestamp > row.provider_timestamp)
+        return {(provider, symbol): (provider_timestamp, received_at)
+                for provider, symbol, provider_timestamp, received_at in rows}
+
+
+def write_board(items):
+    """Writes BoardWrite items in one transaction: each board row with a snapshot per new
+    observation. An item the database rejects is logged and skipped; connection and other
+    operational errors fail the whole batch."""
+    now = utcnow()
+    with session_scope() as session:
+        for item in items:
+            try:
+                with session.begin_nested():
+                    if item.quotes:
+                        _store_board_row(session, item, now)
+                    else:
+                        session.query(MarketDataSpotPrice).filter_by(
+                            provider=item.provider, symbol=item.symbol,
+                        ).delete(synchronize_session=False)
+            except (DataError, IntegrityError):
+                log.exception("board_write_skipped", provider=item.provider, symbol=item.symbol)
+
+
+def _store_board_row(session, item, now):
+    row = (
+        session.query(MarketDataSpotPrice)
+        .filter_by(provider=item.provider, symbol=item.symbol)
+        .one_or_none()
+    )
+    stored = row is not None
+    if not stored:
+        row = MarketDataSpotPrice(
+            market_data_id=uuid.uuid4(),
+            provider=item.provider,
+            symbol=item.symbol,
+            created_at=now,
         )
-        now = utcnow()
-        if row is None:
-            row = MarketDataSpotPrice(
-                market_data_id=uuid.uuid4(),
-                provider=quote.provider,
-                symbol=quote.symbol,
-                created_at=now,
-            )
-            session.add(row)
+        session.add(row)
+    for quote in item.quotes:
+        new_observation = not stored or _new_observation(row, quote)
         for field in QUOTE_FIELDS + BOARD_EXTRA_FIELDS:
             setattr(row, field, getattr(quote, field))
         for field in CLASSIFIER_FIELDS:
-            setattr(row, field, classifier.get(field))
-        if new_observation and _stored_observation(session, quote) is not None:
-            new_observation = False
+            setattr(row, field, item.classifier.get(field))
         if new_observation:
-            snapshot_id = uuid.uuid4()
-            session.add(
-                MarketDataSnapshot(
-                    snapshot_id=snapshot_id,
-                    created_at=now,
-                    raw_payload=quote.raw_payload,
-                    **{field: getattr(quote, field) for field in QUOTE_FIELDS},
-                )
-            )
-            session.flush()
-            row.latest_snapshot_id = snapshot_id
-        return True
+            row.latest_snapshot_id = _snapshot_id(session, quote, now)
+        stored = True
+
+
+def _new_observation(row, quote):
+    """A changed price or a newer provider time than the stored row."""
+    return any(getattr(row, field) != getattr(quote, field) for field in PRICE_FIELDS) or (
+        quote.provider_timestamp is not None
+        and (row.provider_timestamp is None or quote.provider_timestamp > row.provider_timestamp)
+    )
+
+
+def _snapshot_id(session, quote, now):
+    """The snapshot of this observation: one stored already or a new one, flushed before the
+    board row points at it."""
+    _lock_pair_snapshots(session, quote.provider, quote.symbol)
+    stored = _stored_observation(session, quote)
+    if stored is not None:
+        return stored.snapshot_id
+    snapshot_id = uuid.uuid4()
+    session.add(
+        MarketDataSnapshot(
+            snapshot_id=snapshot_id,
+            created_at=now,
+            raw_payload=quote.raw_payload,
+            **{field: getattr(quote, field) for field in QUOTE_FIELDS},
+        )
+    )
+    session.flush()
+    return snapshot_id
+
+
+def _lock_pair_snapshots(session, provider, symbol):
+    """Serializes snapshot inserts of one pair until the transaction ends: without a unique key,
+    a board write and a history backfill could otherwise both add the same minute."""
+    lock_key = func.hashtext(f"snapshots:{provider}:{symbol}")
+    session.execute(select(func.pg_advisory_xact_lock(lock_key)))
 
 
 def _stored_observation(session, quote):
@@ -96,17 +146,6 @@ def _stored_observation(session, quote):
         )
         .first()
     )
-
-
-def latest_observations(provider, symbols):
-    """The newest stored provider time per symbol, from quote history."""
-    with session_scope() as session:
-        rows = (
-            session.query(MarketDataSnapshot.symbol, func.max(MarketDataSnapshot.provider_timestamp))
-            .filter(MarketDataSnapshot.provider == provider, MarketDataSnapshot.symbol.in_(symbols))
-            .group_by(MarketDataSnapshot.symbol)
-        )
-        return {symbol: newest for symbol, newest in rows}
 
 
 def last_price_before(provider, symbol, before):
@@ -128,19 +167,15 @@ def last_price_before(provider, symbol, before):
 def store_history(quotes):
     """Adds history snapshots for provider times the pair does not hold yet.
 
-    The quote board row is left as it is and nothing is published. Returns how many bars were
-    added, how many the pair holds between the oldest and newest given minute, and those two
-    minutes.
+    The quote board row is left as it is and nothing is published. Returns how many were added.
     """
     if not quotes:
-        return {"bars": 0, "added": 0, "oldest": None, "newest": None}
+        return 0
     provider, symbol = quotes[0].provider, quotes[0].symbol
     oldest = min(quote.provider_timestamp for quote in quotes)
     newest = max(quote.provider_timestamp for quote in quotes)
     with session_scope() as session:
-        # two backfills of one pair must not both add the same minute
-        lock_key = func.hashtext(f"bars:{provider}:{symbol}")
-        session.execute(select(func.pg_advisory_xact_lock(lock_key)))
+        _lock_pair_snapshots(session, provider, symbol)
         bar_minutes = session.query(MarketDataSnapshot.provider_timestamp).filter(
             MarketDataSnapshot.provider == provider,
             MarketDataSnapshot.symbol == symbol,
@@ -161,12 +196,7 @@ def store_history(quotes):
             )
             for quote in fresh.values()
         )
-        return {
-            "bars": len(stored) + len(fresh),
-            "added": len(fresh),
-            "oldest": oldest,
-            "newest": newest,
-        }
+        return len(fresh)
 
 
 def board_rows():
@@ -192,12 +222,25 @@ def board_rows():
         ]
 
 
-def quote_history(provider, symbol, limit, include_raw=False):
+def oldest_provider_time(provider, symbol, since):
+    """The earliest provider time the pair holds at or after `since`, or None."""
     with session_scope() as session:
+        return session.query(func.min(MarketDataSnapshot.provider_timestamp)).filter(
+            MarketDataSnapshot.provider == provider,
+            MarketDataSnapshot.symbol == symbol,
+            MarketDataSnapshot.provider_timestamp >= since,
+        ).scalar()
+
+
+def quote_history(provider, symbol, limit, include_raw=False, since=None):
+    """The pair's newest `limit` snapshots, newest first; with `since`, only those observed by
+    the provider at or after it."""
+    with session_scope() as session:
+        query = session.query(MarketDataSnapshot).filter_by(provider=provider, symbol=symbol)
+        if since is not None:
+            query = query.filter(MarketDataSnapshot.provider_timestamp >= since)
         rows = (
-            session.query(MarketDataSnapshot)
-            .filter_by(provider=provider, symbol=symbol)
-            .order_by(
+            query.order_by(
                 MarketDataSnapshot.provider_timestamp.desc(),
                 MarketDataSnapshot.received_at.desc(),
             )
@@ -226,28 +269,6 @@ def quote_history(provider, symbol, limit, include_raw=False):
                 for row in rows
             ],
         }
-
-
-def quote_clocks(provider, symbol):
-    with session_scope() as session:
-        row = (
-            session.query(
-                MarketDataSpotPrice.provider_timestamp,
-                MarketDataSpotPrice.received_at,
-            )
-            .filter_by(provider=provider, symbol=symbol)
-            .one_or_none()
-        )
-        return tuple(row) if row is not None else (None, None)
-
-
-def delete_board_row(provider, symbol):
-    with session_scope() as session:
-        return (
-            session.query(MarketDataSpotPrice)
-            .filter_by(provider=provider, symbol=symbol)
-            .delete(synchronize_session=False)
-        )
 
 
 def delete_snapshots_before(cutoff):

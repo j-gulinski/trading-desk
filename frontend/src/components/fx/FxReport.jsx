@@ -40,6 +40,33 @@ function SubtotalRow({ row, columns }) {
   )
 }
 
+export function ReportingCurrency({ subtotals, value, onChange }) {
+  const currencies = reportingCurrencyOptions(subtotals)
+  if (value && !currencies.includes(value)) {
+    currencies.push(value)
+    currencies.sort()
+  }
+  const options = currencies.map((code) => ({ value: code, label: code }))
+
+  return (
+    <div className="fx-report__head">
+      <span className="fx-report__head-label">REPORTING CURRENCY</span>
+      <FilterChipGroup
+        options={options}
+        value={value}
+        onChange={onChange}
+        ariaLabel="Reporting currency"
+        className="fx-report__chips"
+      />
+      {!value && subtotals.length > 1 && (
+        <span className="fx-report__hint">
+          Choose a reporting currency for a combined total
+        </span>
+      )}
+    </div>
+  )
+}
+
 export default function FxReport({
   currency,
   portfolio,
@@ -49,31 +76,13 @@ export default function FxReport({
   const { subtotals, reported } = portfolio
   if (subtotals.length === 0) return null
   const columns = portfolio.closedTrades > 0 ? COLUMNS : OPEN_COLUMNS
-  const currencies = reportingCurrencyOptions(subtotals)
-  if (reportingCurrency && !currencies.includes(reportingCurrency)) {
-    currencies.push(reportingCurrency)
-    currencies.sort()
-  }
-  const options = currencies.map((code) => ({ value: code, label: code }))
-
   return (
     <div className="fx-report">
-      <div className="fx-report__head">
-        <span className="fx-report__head-label">REPORTING CURRENCY</span>
-        <FilterChipGroup
-          options={options}
-          value={reportingCurrency}
-          onChange={onReportingCurrencyChange}
-          ariaLabel="Reporting currency"
-          className="fx-report__chips"
-        />
-        {!reportingCurrency && subtotals.length > 1 && (
-          <span className="fx-report__hint">
-            Choose a reporting currency for a combined total
-          </span>
-        )}
-      </div>
-
+      <ReportingCurrency
+        subtotals={subtotals}
+        value={reportingCurrency}
+        onChange={onReportingCurrencyChange}
+      />
       <ul className="fx-report__rows">
         {subtotals.map((row) => (
           <SubtotalRow key={row.currency} row={row} columns={columns} />

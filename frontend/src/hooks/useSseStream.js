@@ -15,6 +15,7 @@ export function useSseStream(url, { events = ['message'], onEvent, onOpen } = {}
   const eventNames = events.join(',')
 
   useEffect(() => {
+    if (url == null) return
     const names = eventNames.split(',')
     let source
     let reconnectTimer
@@ -67,5 +68,5 @@ export function useSseStream(url, { events = ['message'], onEvent, onOpen } = {}
     setGeneration((current) => current + 1)
   }, [])
 
-  return { status, reconnect }
+  return { status: url == null ? null : status, reconnect }
 }

@@ -16,13 +16,22 @@ from desk_domain.symbols import (
     watched_providers,
     watchlist_items,
 )
-from market_data_service.config import MAX_ACTIVE_SYMBOLS, SERVICE_NAME
+from market_data_service.config import settings
 
 CURRENCY_PATTERN = re.compile(r"^[A-Z]{3}$")
 MAX_NAME_LENGTH = 160
 MAX_MARKET_LENGTH = 40
 COUNTRY_MARKETS = {"US", "USA", "UNITED STATES"}
 _mutation_lock = threading.Lock()
+
+
+class WatchlistRejected(Exception):
+    """A refused watchlist change. Raised inside the transaction, so nothing it wrote is kept."""
+
+    def __init__(self, message, status):
+        super().__init__(message)
+        self.message = message
+        self.status = status
 
 
 def _describe(symbol, name, asset_class, currency, market, chosen, quote_providers):
@@ -52,27 +61,6 @@ def list_items(quote_providers):
         {**_describe(symbol, name, asset_class, currency, market, chosen, quote_providers),
          "created_at": created_at}
         for symbol, name, asset_class, currency, market, chosen, created_at in rows
-    ]
-
-
-def matching_identities(query):
-    normalized = str(query or "").replace("/", "").upper()
-    with session_scope() as session:
-        rows = [
-            (item.symbol, item.name, item.asset_class, item.currency, item.market)
-            for item in watchlist_items(session)
-            if normalized in item.symbol.replace("/", "").upper()
-            or normalized in str(item.name or "").upper()
-        ]
-    return [
-        {
-            "symbol": symbol,
-            "name": name or symbol,
-            "asset_class": asset_class,
-            "currency": currency,
-            "exchange": market,
-        }
-        for symbol, name, asset_class, currency, market in rows
     ]
 
 
@@ -146,15 +134,19 @@ def _add_item(symbol, asset_class, currency, quote_providers, requested_provider
             current = watched_providers(asset_class, row.providers)
             added = chosen - current
             if not added:
-                return None, f"{symbol} is already watched on {', '.join(sorted(chosen))}", 409
+                raise WatchlistRejected(
+                    f"{symbol} is already watched on {', '.join(sorted(chosen))}", 409,
+                )
             merged = current | added
             row.providers = {provider: True for provider in sorted(merged)}
             event, message = "WATCHLIST_PROVIDER_ADDED", (
                 f"{symbol} watched on {', '.join(sorted(added))}"
             )
         else:
-            if session.query(WatchlistItem).count() >= MAX_ACTIVE_SYMBOLS:
-                return None, f"the watchlist is full ({MAX_ACTIVE_SYMBOLS} symbols)", 409
+            if session.query(WatchlistItem).count() >= settings.max_active_symbols:
+                raise WatchlistRejected(
+                    f"the watchlist is full ({settings.max_active_symbols} symbols)", 409,
+                )
             added = merged = chosen
             session.add(WatchlistItem(
                 instrument_id=instrument.instrument_id,
@@ -170,7 +162,7 @@ def _add_item(symbol, asset_class, currency, quote_providers, requested_provider
             instrument.market = market
         name, market = instrument.name, instrument.market
         write_audit(
-            SERVICE_NAME, event, message,
+            settings.runtime.service_name, event, message,
             entity_type="SYMBOL", entity_id=symbol,
             payload={"asset_class": asset_class, "currency": currency,
                      "name": name, "market": market,
@@ -182,23 +174,24 @@ def _add_item(symbol, asset_class, currency, quote_providers, requested_provider
     return item, None, 201
 
 
-def add_item(symbol, asset_class, currency, quote_providers, requested_providers=None,
-             name=None, market=None):
+def _mutate(change, *args):
+    """Runs one watchlist change under the mutation lock; returns (result, error, http_status)."""
     with _mutation_lock:
         try:
-            return _add_item(
-                symbol,
-                asset_class,
-                currency,
-                quote_providers,
-                requested_providers,
-                name,
-                market,
-            )
+            return change(*args)
+        except WatchlistRejected as rejected:
+            return None, rejected.message, rejected.status
         except ValueError as exc:
             return None, str(exc), 409
         except IntegrityError:
             return None, "the watchlist changed concurrently; retry the request", 409
+
+
+def add_item(symbol, asset_class, currency, quote_providers, requested_providers=None,
+             name=None, market=None):
+    return _mutate(
+        _add_item, symbol, asset_class, currency, quote_providers, requested_providers, name, market,
+    )
 
 
 def _remove_item(symbol, provider=None):
@@ -208,13 +201,13 @@ def _remove_item(symbol, provider=None):
         instrument = lock_instrument(session, symbol)
         row = session.get(WatchlistItem, instrument.instrument_id) if instrument else None
         if row is None:
-            return None, f"{symbol} is not on the watchlist", 404
+            raise WatchlistRejected(f"{symbol} is not on the watchlist", 404)
         current = watched_providers(instrument.asset_class, row.providers)
         if provider is not None and provider not in current:
-            return None, f"{symbol} is not watched on {provider}", 404
+            raise WatchlistRejected(f"{symbol} is not watched on {provider}", 404)
         remaining = current - {provider} if provider is not None else set()
         if active_source_dependency(session, instrument.instrument_id, current - remaining):
-            return None, f"{symbol} source is required by an active trade", 409
+            raise WatchlistRejected(f"{symbol} source is required by an active trade", 409)
         if remaining:
             row.providers = {name: True for name in sorted(remaining)}
             event = "WATCHLIST_PROVIDER_REMOVED"
@@ -228,7 +221,7 @@ def _remove_item(symbol, provider=None):
                 else f"{symbol} removed from the watchlist with its last provider {provider}"
             )
         write_audit(
-            SERVICE_NAME, event, message,
+            settings.runtime.service_name, event, message,
             entity_type="SYMBOL", entity_id=symbol,
             payload={"provider": provider, "remaining_providers": sorted(remaining)},
             session=session,
@@ -238,10 +231,4 @@ def _remove_item(symbol, provider=None):
 
 
 def remove_item(symbol, provider=None):
-    with _mutation_lock:
-        try:
-            return _remove_item(symbol, provider)
-        except ValueError as exc:
-            return None, str(exc), 409
-        except IntegrityError:
-            return None, "the watchlist changed concurrently; retry the request", 409
+    return _mutate(_remove_item, symbol, provider)

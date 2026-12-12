@@ -3,6 +3,14 @@
   flex-direction: column;
   gap: var(--sp-4);
 }
+.panel-form__fieldset {
+  display: contents;
+
+  &:disabled button {
+    opacity: 0.55;
+    cursor: default;
+  }
+}
 .panel-form__execution-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -314,6 +322,10 @@
     align-self: center;
   }
 }
+.ticket-value--refreshing .ticket-value__main strong,
+.ticket-value--refreshing .ticket-value__total strong {
+  color: var(--text-secondary);
+}
 .ticket-value__unit {
   color: var(--text-secondary);
   font-size: 13px;
@@ -535,6 +547,10 @@
   line-height: 1.55;
 }
 .panel-form__submit-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
   border: 1px solid rgba(var(--neg-rgb), 0.3);
   border-radius: var(--radius-sm);

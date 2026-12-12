@@ -3,11 +3,12 @@ import re
 import uuid
 
 from blotter_service import live_valuations, repository, service
-from blotter_service.config import SERVICE_NAME
 from desk_runtime.http import json_error, json_response, query_text, query_upper
+from desk_runtime.lifecycle import add_health_fields
 
 app = bottle.Bottle()
 MAX_TRADE_PAGE_SIZE = 500
+add_health_fields(lambda: {"live_valuations": live_valuations.count()})
 
 
 def _page():
@@ -54,24 +55,18 @@ def _trade_query():
     book_id, error = _book_filter()
     if error is not None:
         return None, error
+    if "client_request_id" in bottle.request.query and query_text("client_request_id") is None:
+        return None, "client_request_id must not be empty"
     limit, offset = page
     return {
         "book_id": book_id,
         "asset_class": query_text("asset_class"),
         "status": query_text("status"),
         "symbol": query_text("symbol"),
+        "client_request_id": query_text("client_request_id"),
         "limit": limit,
         "offset": offset,
     }, None
-
-
-@app.route("/health")
-def health():
-    return json_response({
-        "service": SERVICE_NAME,
-        "status": "UP",
-        "live_valuations": live_valuations.count(),
-    })
 
 
 @app.route("/books/summary")
@@ -89,7 +84,7 @@ def trades_overview():
         return json_error(error, 400)
     return json_response({
         "trades": service.list_trades(**query),
-        "books": service.books_summary()["books"],
+        "books": repository.book_counts(),
     })
 
 

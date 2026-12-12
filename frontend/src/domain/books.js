@@ -61,9 +61,9 @@ export function bookPositionsOf(book, now) {
       assetClass: position.asset_class ?? 'UNKNOWN',
       ...catalogueFieldsOf(position),
       terms: position.terms && typeof position.terms === 'object' ? position.terms : null,
-      netQuantity: toNum(position.net_quantity) ?? 0,
-      averageEntry: toNum(position.average_entry),
-      price: toNum(position.current_price),
+      netSize: toNum(position.net_size) ?? 0,
+      quotedAverageEntry: toNum(position.quoted_average_entry),
+      quotedPrice: toNum(position.quoted_current_price),
       unrealizedPnl: toNum(position.unrealized_pnl) ?? 0,
       status: positionStatusOf(position, now),
     }

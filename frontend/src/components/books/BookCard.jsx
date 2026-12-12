@@ -54,23 +54,23 @@ function positionTitle(position) {
 }
 
 function positionSize(position) {
-  const terms = position.terms ?? {}
   const kind = ticketKindOf(position)
   if (kind === 'swap') {
     return {
       label: netSizeLabelOf(position),
-      value: withUnit(formatAmount(Number(terms.notional)), position.currency),
+      value: withUnit(formatAmount(position.netSize), position.currency),
     }
   }
   if (kind === 'bond') {
-    const face = Number(terms.face_value)
-    const total = Number.isFinite(face) ? Math.abs(position.netQuantity) * face : null
-    return { label: netSizeLabelOf(position), value: withUnit(formatAmount(total), position.currency) }
+    return {
+      label: netSizeLabelOf(position),
+      value: withUnit(formatSignedAmount(position.netSize, 0), position.currency),
+    }
   }
   return {
     label: netSizeLabelOf(position),
     value: withUnit(
-      formatSignedAmount(position.netQuantity, 0),
+      formatSignedAmount(position.netSize, 0),
       quantityUnitLabelOf(position),
     ),
   }
@@ -103,11 +103,11 @@ function PositionList({ positions }) {
               <PositionStat label={size.label} value={size.value} />
               <PositionStat
                 label={entryLabel}
-                value={positionValue(position, position.averageEntry)}
+                value={positionValue(position, position.quotedAverageEntry)}
               />
               <PositionStat
                 label={currentLabel}
-                value={positionValue(position, position.price)}
+                value={positionValue(position, position.quotedPrice)}
               />
               <PositionStat
                 label="UNREALIZED PNL"

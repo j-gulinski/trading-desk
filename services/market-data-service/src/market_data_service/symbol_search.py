@@ -2,17 +2,15 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from market_data_service import watchlist
-from market_data_service.feeds import SEARCH_FEEDS
-from market_data_service.providers.alpha_vantage.normalizer import attach_search_result
+from market_data_service.feeds import SYMBOL_FEEDS
 from desk_runtime.logging_config import get_logger
 from market_data_service.config import (
-    SERVICE_NAME,
     SYMBOL_SEARCH_CACHE_SECONDS,
     SYMBOL_SEARCH_RESULT_LIMIT,
+    settings,
 )
 
-log = get_logger(SERVICE_NAME)
+log = get_logger(settings.runtime.service_name)
 
 _cache_lock = threading.Lock()
 _cache = {}
@@ -50,24 +48,12 @@ def _provider_results(feed, query):
 
 
 def _collect(query):
-    with ThreadPoolExecutor(max_workers=len(SEARCH_FEEDS)) as pool:
-        parts = list(pool.map(lambda feed: _provider_results(feed, query), SEARCH_FEEDS))
+    with ThreadPoolExecutor(max_workers=len(SYMBOL_FEEDS)) as pool:
+        parts = list(pool.map(lambda feed: _provider_results(feed, query), SYMBOL_FEEDS))
     results = sorted(
         (result for part, _, _ in parts for result in part),
         key=_rank(query),
     )
-    attached = []
-    seen = {(result["provider"], result["symbol"]) for result in results}
-    for result in (*results, *watchlist.matching_identities(query)):
-        candidate = attach_search_result(result)
-        if candidate is None:
-            continue
-        key = (candidate["provider"], candidate["symbol"])
-        if key in seen:
-            continue
-        seen.add(key)
-        attached.append(candidate)
-    results = sorted((*results, *attached), key=_rank(query))
     errors = {provider: error for _, provider, error in parts if error is not None}
     return results, errors
 

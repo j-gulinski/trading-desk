@@ -141,21 +141,7 @@ export function snapshotInstruments(snapshot) {
   return mergeInstruments({}, updates)
 }
 
-function todayChangeOf(instrument) {
-  const previousClose = instrument.previousClose
-  const latest = instrument.value
-  if (!Number.isFinite(previousClose) || !Number.isFinite(latest)) {
-    return { delta: null, percent: null }
-  }
-
-  const delta = latest - previousClose
-  const percent = previousClose === 0 ? null : (delta / Math.abs(previousClose)) * 100
-  return { delta, percent }
-}
-
-function tickChangeOf(instrument) {
-  const previous = instrument.previousValue
-  const latest = instrument.value
+export function priceChangeOf(previous, latest) {
   if (!Number.isFinite(previous) || !Number.isFinite(latest)) {
     return { delta: null, percent: null }
   }
@@ -178,10 +164,10 @@ export function freshnessOf(instrument, now) {
 
 export function marketRowsOf(instruments, now) {
   return instruments.map((instrument) => {
-    const todayChange = todayChangeOf(instrument)
+    const todayChange = priceChangeOf(instrument.previousClose, instrument.value)
     const tickChange = instrument.grade === 'EOD'
       ? { delta: null, percent: null }
-      : tickChangeOf(instrument)
+      : priceChangeOf(instrument.previousValue, instrument.value)
     const state = freshnessOf(instrument, now)
     return {
       instrument,

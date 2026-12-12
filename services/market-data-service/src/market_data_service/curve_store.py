@@ -6,7 +6,7 @@ from desk_domain.curves import CURVE_CATALOG
 from desk_domain.models import MarketDataCurve, MarketDataCurvePoint
 from desk_runtime.db import session_scope
 from desk_runtime.functions import utcnow
-from market_data_service.config import SERVICE_NAME
+from market_data_service.config import settings
 
 CURVE_FIELDS = (
     "provider",
@@ -102,7 +102,7 @@ def store_curve_set(curve_set):
                 for point in points
             )
             write_audit(
-                SERVICE_NAME,
+                settings.runtime.service_name,
                 "CURVE_SET_WRITTEN",
                 f"{curve_set.provider} {'published' if created else 'revised'} "
                 f"{curve_set.curve_name} as of {curve_set.as_of_date}",
@@ -153,7 +153,7 @@ def curve_revision(provider, curve_name, as_of_date, include_raw=False):
         return None if row is None else _entries(session, [row], include_raw)[0]
 
 
-def latest_curve_sets(provider=None, include_raw=False):
+def latest_curve_entries(provider=None, include_raw=False):
     """The newest stored revision of every catalog curve, ordered by curve name."""
     with session_scope() as session:
         revisions = [

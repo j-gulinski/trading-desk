@@ -5,27 +5,29 @@ x-logging: &default-logging
     max-file: "3"
 
 x-service: &service
-  env_file: .env
   environment: &service-env
     DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-    DATABASE_POOL_SIZE: 15
     DATABASE_MAX_OVERFLOW: 0
+    LOG_DIR: /var/log/trading
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
   volumes:
-    - ./logs:/var/log/trading
+    - service_logs:/var/log/trading
   restart: unless-stopped
+  # Above SERVER_GRACEFUL_TIMEOUT (default 5 s), so the worker stops before Docker kills it.
   stop_grace_period: 10s
   logging: *default-logging
 
 services:
   postgres:
     image: postgres:18.6
-    container_name: postgres
+    # Six pools total 43 connections with overflow disabled. Leave capacity for
+    # readiness probes, migrations and administration. SSE holds a thread per
+    # subscriber but only uses a database connection while reading replay pages.
+    command: ["postgres", "-c", "max_connections=64"]
     environment:
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_DB=${POSTGRES_DB}
-    ports:
-      - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
@@ -39,7 +41,6 @@ services:
     build:
       context: .
       dockerfile: docker/migrations.Dockerfile
-    container_name: db-migrations
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
     depends_on:
@@ -54,12 +55,14 @@ services:
       dockerfile: docker/service.Dockerfile
       args:
         SERVICE: market-data-service
-    container_name: market-data-service
-    ports:
-      - "8001:8001"
     environment:
       <<: *service-env
       SERVER_THREADS: 256
+      SERVICE_PORT: "8001"
+      DATABASE_POOL_SIZE: 15
+      FINNHUB_API_KEY: ${FINNHUB_API_KEY:-}
+      TWELVE_DATA_API_KEY: ${TWELVE_DATA_API_KEY:-}
+      FRED_API_KEY: ${FRED_API_KEY:-}
     depends_on:
       db-migrations:
         condition: service_completed_successfully
@@ -71,17 +74,21 @@ services:
       dockerfile: docker/service.Dockerfile
       args:
         SERVICE: pricing-service
-    container_name: pricing-service
-    ports:
-      - "8002:8002"
     environment:
       <<: *service-env
       SERVER_THREADS: 256
+      SERVICE_PORT: "8002"
+      DATABASE_POOL_SIZE: 6
+      VALUATION_WRITE_INTERVAL_SECONDS: ${VALUATION_WRITE_INTERVAL_SECONDS:-60}
+      VALUATION_WRITER_MAX_ITEMS: ${VALUATION_WRITER_MAX_ITEMS:-10000}
     depends_on:
       db-migrations:
         condition: service_completed_successfully
       market-data-service:
         condition: service_healthy
+      # Pricing is ready only while it follows /trade-stream; it retries until the stream is up.
+      trade-action-service:
+        condition: service_started
 
   monitoring-service:
     <<: *service
@@ -90,12 +97,12 @@ services:
       dockerfile: docker/service.Dockerfile
       args:
         SERVICE: monitoring-service
-    container_name: monitoring-service
-    ports:
-      - "8003:8003"
     environment:
       <<: *service-env
       SERVER_THREADS: 256
+      SERVICE_PORT: "8003"
+      DATABASE_POOL_SIZE: 4
+      DEGRADED_P95_MS: ${DEGRADED_P95_MS:-1000}
     depends_on:
       db-migrations:
         condition: service_completed_successfully
@@ -107,9 +114,10 @@ services:
       dockerfile: docker/service.Dockerfile
       args:
         SERVICE: books-service
-    container_name: books-service
-    ports:
-      - "8004:8004"
+    environment:
+      <<: *service-env
+      SERVICE_PORT: "8004"
+      DATABASE_POOL_SIZE: 3
     depends_on:
       db-migrations:
         condition: service_completed_successfully
@@ -121,9 +129,16 @@ services:
       dockerfile: docker/service.Dockerfile
       args:
         SERVICE: trade-action-service
-    container_name: trade-action-service
-    ports:
-      - "8008:8008"
+    environment:
+      <<: *service-env
+      # Every /trade-stream client holds a server thread.
+      SERVER_THREADS: 128
+      SERVICE_PORT: "8008"
+      DATABASE_POOL_SIZE: 5
+      # The order queue drains for ORDER_DRAIN_SECONDS (10 s) after SIGTERM, within this.
+      SERVER_GRACEFUL_TIMEOUT: 15
+      ORDER_QUEUE_SIZE: ${ORDER_QUEUE_SIZE:-1000}
+    stop_grace_period: 20s
     depends_on:
       db-migrations:
         condition: service_completed_successfully
@@ -135,26 +150,29 @@ services:
       dockerfile: docker/service.Dockerfile
       args:
         SERVICE: blotter-service
-    container_name: blotter-service
-    ports:
-      - "8006:8006"
+    environment:
+      <<: *service-env
+      SERVICE_PORT: "8006"
+      DATABASE_POOL_SIZE: 10
     depends_on:
       db-migrations:
         condition: service_completed_successfully
       pricing-service:
         condition: service_healthy
 
-  frontend:
+  # The only published port: serves the built app and routes /api/<service>/ to the services.
+  gateway:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    container_name: frontend
     ports:
-      - "3000:5173"
-    volumes:
-      - ./frontend:/app
-      - frontend_node_modules:/app/node_modules
+      - "127.0.0.1:${GATEWAY_PORT:-3000}:8080"
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
     depends_on:
       - market-data-service
       - pricing-service
@@ -166,4 +184,4 @@ services:
 
 volumes:
   postgres_data:
-  frontend_node_modules:
+  service_logs:

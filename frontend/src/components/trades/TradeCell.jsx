@@ -61,13 +61,13 @@ export default function TradeCell({ column, row, onSelect }) {
     case 'quantity':
       return withUnit(formatNumber(tradeSize(trade)), quantityUnitLabelOf(trade))
     case 'entry':
-      return tradeValueText(trade, trade.entryPrice)
+      return tradeValueText(trade, trade.entryQuotedPrice)
     case 'provider':
       return trade.provider || valuation?.marketDataProvider
         ? providerLabel(trade.provider ?? valuation.marketDataProvider)
         : '—'
     case 'price':
-      return tradeValueText(trade, valuation?.price)
+      return tradeValueText(trade, valuation?.quotedPrice)
     case 'fairValue':
       return (
         <MoneyCell

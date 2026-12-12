@@ -7,18 +7,18 @@ import uuid
 from collections import deque
 from pathlib import Path
 
+from desk_runtime.lifecycle import wait_for_stop
 from desk_runtime.logging_config import get_logger
 from desk_runtime.streams import EventHub
 from monitoring_service.config import (
     LOG_BUFFER_LINES,
-    LOG_DIR,
     LOG_MINUTE_BUCKETS,
     LOG_SCAN_INTERVAL_SECONDS,
     LOG_WARM_START_TAIL_BYTES,
-    SERVICE_NAME,
+    settings,
 )
 
-log = get_logger(SERVICE_NAME)
+log = get_logger(settings.runtime.service_name)
 hub = EventHub(log)
 
 LEVELS = ("debug", "info", "warning", "error", "critical")
@@ -105,7 +105,7 @@ def _scan_file(path, seed):
 
 
 def _scan(seed=False):
-    for path in sorted(Path(LOG_DIR).glob("*.log")):
+    for path in sorted(Path(settings.runtime.log_dir).glob("*.log")):
         try:
             _scan_file(path, seed)
         except OSError:
@@ -115,16 +115,16 @@ def _scan(seed=False):
 
 
 def collect_loop():
-    if not LOG_DIR:
+    if not settings.runtime.log_dir:
         log.warning("log_collector_disabled", reason="LOG_DIR not set")
         return
     _scan(seed=True)
     with lock:
+        # Minute buckets count arrival time, so the warm-start tail would all land in this minute.
         _minutes.clear()
         seeded = sum(len(buffer) for buffer in _buffers.values())
-    log.info("log_collector_started", log_dir=LOG_DIR, seeded_lines=seeded)
-    while True:
-        time.sleep(LOG_SCAN_INTERVAL_SECONDS)
+    log.info("log_collector_started", log_dir=settings.runtime.log_dir, seeded_lines=seeded)
+    while not wait_for_stop(LOG_SCAN_INTERVAL_SECONDS):
         _scan()
 
 

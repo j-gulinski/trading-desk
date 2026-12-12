@@ -3,11 +3,12 @@
 ## Scope
 
 Agree one small slice, implement and verify it, then let the owner review. Do not turn
-course examples into extra requirements. Do not commit or push unless asked.
+examples into extra requirements. Do not commit or push unless asked.
 
-README.md is the only project documentation. Keep the editable diagram in assets/database.svg
-consistent with the ORM. Update the README when behavior or setup changes. Do not create phase
-reports, roadmaps, workshop plans or collections of scenario files. This file contains agent
+README.md and docs/ are the project documentation. Keep the Mermaid schema in docs/data-model.md
+consistent with the ORM. Update README.md or the relevant docs/ page when behavior or setup
+changes. Explain significant design decisions in docs/architecture.md. Do not create phase reports,
+roadmaps, workshop plans or collections of scenario files. This file contains agent
 instructions, not a second project guide.
 
 ## Code
@@ -38,8 +39,9 @@ the agreed scope. Do not delete unrelated data or environments.
 Run the changed flow through the services and browser. Check invalid/missing/stale inputs,
 closed state, restart and relevant concurrent writes. Recompute financial outputs independently.
 Check UI fields using their displayed units and inspect normal/narrow layouts. Run Python
-compilation and applicable frontend build/lint/dead-code checks. Keep imports from the old
-app/shared package layout absent. Report what passed and what could not be exercised.
+compilation and applicable frontend build/lint/dead-code checks. Run `tools/check_stack.py`
+against the running stack for read-only health, response shape and stream checks. Keep imports from the old app/shared package
+layout absent. Report what passed and what could not be exercised.
 
 Do not add documentation or test scaffolding merely to demonstrate a pattern. Add a focused
 repeatable check only when it protects meaningful behavior that is otherwise difficult to verify.

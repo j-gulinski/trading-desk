@@ -1,5 +1,4 @@
 import { formatSignedAmount, formatUnitPrice } from './formatting.js'
-import { toNum } from './values.js'
 
 export function catalogueFieldsOf(data) {
   return {
@@ -27,29 +26,10 @@ export function catalogueAssetClasses(schemas) {
   return Object.keys(schemas ?? {}).sort()
 }
 
-export function markForDisplay(item, value) {
-  const price = toNum(value)
-  if (ticketKindOf(item) !== 'bond' || price == null) return price
-  const face = toNum(item.terms?.face_value ?? item.faceValue)
-  return face != null && face > 0 ? price / face * 100 : price
-}
-
+// value is a quoted price from the backend (per 100 face for bonds).
 export function formatMarkAmount(item, value) {
-  const displayed = markForDisplay(item, value)
-  if (ticketKindOf(item) === 'swap') return formatSignedAmount(displayed)
-  return formatUnitPrice(displayed, item.assetClass)
-}
-
-export function sizeOf(item) {
-  const kind = ticketKindOf(item)
-  const terms = item.terms ?? {}
-  if (kind === 'swap') return toNum(terms.notional)
-  if (kind === 'bond') {
-    const face = toNum(terms.face_value)
-    const quantity = item.quantity ?? item.netQuantity ?? 1
-    return face == null ? null : face * quantity
-  }
-  return item.quantity ?? item.netQuantity ?? null
+  if (ticketKindOf(item) === 'swap') return formatSignedAmount(value)
+  return formatUnitPrice(value, item.assetClass)
 }
 
 export function sizeLabelOf(item) {

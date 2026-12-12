@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from desk_runtime.config import BENCHMARK_PROVIDER, BENCHMARK_SYMBOL
+from desk_runtime.config import market_defaults
 from desk_runtime.db import session_scope
 from desk_domain.instruments import instrument_type_for
 from desk_domain.models import Instrument, Trade
@@ -20,23 +20,10 @@ class ActiveSymbol:
     watched_by: frozenset = EMPTY
     held_by: frozenset = EMPTY
     benchmark_by: frozenset = EMPTY
-    retired: bool = False
 
     @property
     def providers(self):
         return self.watched_by | self.held_by | self.benchmark_by
-
-    @property
-    def tradeable(self):
-        """Whether the symbol may be used for a new trade.
-
-        A held-only symbol remains pollable so its open position can be valued, but
-        removing it from the watchlist removes it from the new-trade catalog.
-        """
-        return bool(self.watched_by) and not self.retired
-
-    def serves_open(self, provider):
-        return self.tradeable and provider in self.watched_by and supports_quotes(provider, self.asset_class)
 
     def serves(self, provider):
         return provider in self.providers and supports_quotes(provider, self.asset_class)
@@ -49,11 +36,11 @@ class ActiveSymbol:
         }
 
 
-def _read(session):
+def _read(session, symbol):
     watched = [
         (item.symbol, item.asset_class, item.currency,
-         watched_providers(item.asset_class, item.providers), item.retired_at is not None)
-        for item in watchlist_items(session)
+         watched_providers(item.asset_class, item.providers))
+        for item in watchlist_items(session, symbol)
     ]
     underlying = aliased(Instrument)
     open_rows = (
@@ -63,18 +50,16 @@ def _read(session):
         .join(Instrument, Trade.instrument_id == Instrument.instrument_id)
         .outerjoin(underlying, Instrument.underlying_instrument_id == underlying.instrument_id)
         .filter(Trade.status == "ACTIVE")
-        .distinct()
-        .all()
     )
-    return watched, open_rows
+    if symbol is not None:
+        open_rows = open_rows.filter((Instrument.symbol == symbol) | (underlying.symbol == symbol))
+    return watched, open_rows.distinct().all()
 
 
-def load_active_set(session=None):
-    if session is None:
-        with session_scope() as owned:
-            watched, open_rows = _read(owned)
-    else:
-        watched, open_rows = _read(session)
+def load_active_set(requested=None):
+    """Build the polling universe, or restrict it to a single preview symbol."""
+    with session_scope() as session:
+        watched, open_rows = _read(session, requested)
 
     held = {}
     holders = {}
@@ -87,31 +72,33 @@ def load_active_set(session=None):
         held[symbol] = (asset_class, currency)
         holders.setdefault(symbol, set()).add(provider)
 
+    defaults = market_defaults()
+    benchmark_symbol = defaults.benchmark_symbol
     entries = {}
     for symbol, (asset_class, currency) in held.items():
         entries[symbol] = ActiveSymbol(
             symbol, asset_class, currency, 1,
             held_by=frozenset(holders[symbol]),
         )
-    for symbol, asset_class, currency, chosen, retired in watched:
+    for symbol, asset_class, currency, chosen in watched:
         current = entries.get(symbol)
         entries[symbol] = ActiveSymbol(
             symbol, asset_class, currency,
-            1 if current is not None or symbol == BENCHMARK_SYMBOL else 2,
+            1 if current is not None or symbol == benchmark_symbol else 2,
             watched_by=chosen,
             held_by=current.held_by if current else EMPTY,
-            retired=retired,
         )
 
-    benchmark = entries.get(BENCHMARK_SYMBOL)
-    entries[BENCHMARK_SYMBOL] = ActiveSymbol(
-        BENCHMARK_SYMBOL,
+    if requested is not None and requested != benchmark_symbol:
+        return entries
+    benchmark = entries.get(benchmark_symbol)
+    entries[benchmark_symbol] = ActiveSymbol(
+        benchmark_symbol,
         benchmark.asset_class if benchmark else "EQUITY",
         benchmark.currency if benchmark else "USD",
         1,
         watched_by=benchmark.watched_by if benchmark else EMPTY,
         held_by=benchmark.held_by if benchmark else EMPTY,
-        benchmark_by=frozenset({BENCHMARK_PROVIDER}),
-        retired=benchmark.retired if benchmark else False,
+        benchmark_by=frozenset({defaults.benchmark_provider}),
     )
     return entries

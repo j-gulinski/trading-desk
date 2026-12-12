@@ -29,8 +29,9 @@ import {
   priceUnitLabelOf,
   quantityUnitLabelOf,
 } from '../../domain/marketFormat.js'
+import { priceChangeOf } from '../../domain/marketData.js'
 import { instrumentLabelOf } from '../../domain/contracts.js'
-import { classLabelOf, formatMarkAmount, markForDisplay, ticketKindOf, valueLabelOf, priceDriverLabelOf } from '../../domain/catalogue.js'
+import { classLabelOf, formatMarkAmount, ticketKindOf, valueLabelOf, priceDriverLabelOf } from '../../domain/catalogue.js'
 
 const CURVE_TERMS = ['discount_curve']
 const HIDDEN_TERMS = new Set([
@@ -151,13 +152,21 @@ function CloseTradeControl({
 }) {
   const [confirming, setConfirming] = useState(false)
 
-  if (!canClose) return null
+  if (!canClose && closeNote == null) return null
 
   if (closing) {
     return (
       <span className="trade-detail__close-trade trade-detail__close-trade--pending">
         <span className="trade-detail__spinner" aria-hidden="true" />
         {closeNote ?? 'Closing…'}
+      </span>
+    )
+  }
+
+  if (!canClose) {
+    return (
+      <span className="trade-detail__close-trade">
+        <span className="trade-detail__close-trade-error">{closeNote}</span>
       </span>
     )
   }
@@ -248,15 +257,10 @@ function AttributionCell({ value, note, tone = null }) {
 
 function MoveAttribution({ trade, row }) {
   const valuation = row.valuation
-  const entryLevel = markForDisplay(trade, trade.entryPrice)
-  const currentRaw = valuation?.price ?? (row.lifecycle === 'CLOSED' ? trade.closePrice : null)
-  const currentLevel = markForDisplay(trade, currentRaw)
-  const delta = Number.isFinite(entryLevel) && Number.isFinite(currentLevel)
-    ? currentLevel - entryLevel
-    : null
-  const percent = Number.isFinite(delta) && Number.isFinite(entryLevel) && entryLevel !== 0
-    ? delta / Math.abs(entryLevel) * 100
-    : null
+  const entryLevel = trade.entryQuotedPrice
+  const currentLevel = valuation?.quotedPrice ??
+    (row.lifecycle === 'CLOSED' ? trade.closeQuotedPrice : null)
+  const { delta, percent } = priceChangeOf(entryLevel, currentLevel)
   const unit = priceUnitLabelOf(trade)
   const move = formatDelta(trade, delta)
   const moveText = move === '—' || !unit ? move : `${move} ${unit}`
@@ -302,8 +306,8 @@ function MoveAttribution({ trade, row }) {
         )}
         <div className="trade-detail__attribution-row" role="row">
           <span role="rowheader">{priceDriverLabelOf(trade)}</span>
-          <AttributionCell value={tradeValueText(trade, trade.entryPrice)} />
-          <AttributionCell value={tradeValueText(trade, currentRaw)} />
+          <AttributionCell value={tradeValueText(trade, entryLevel)} />
+          <AttributionCell value={tradeValueText(trade, currentLevel)} />
           <AttributionCell
             value={moveText}
             note={percentText}
@@ -442,7 +446,7 @@ export default function TradeDetailPanel({
               </DetailField>
               <DetailField label={tradeSizeLabel(trade)}>{tradeSizeText(trade)}</DetailField>
               <DetailField label={valueLabelOf(trade, 'Entry')}>
-                {tradeValueText(trade, trade.entryPrice)}
+                {tradeValueText(trade, trade.entryQuotedPrice)}
               </DetailField>
               <DetailField label="Pricing source">
                 {trade.provider || valuation?.marketDataProvider
@@ -485,7 +489,7 @@ export default function TradeDetailPanel({
                 <>
                   <DetailField label="Closed">{formatDateTime(trade.closedAtMs)}</DetailField>
                   <DetailField label={valueLabelOf(trade, 'Close')}>
-                    {tradeValueText(trade, trade.closePrice)}
+                    {tradeValueText(trade, trade.closeQuotedPrice)}
                   </DetailField>
                   <DetailField label="Close quote time">
                     {trade.closePriceAtMs == null ? null : formatDateTime(trade.closePriceAtMs)}

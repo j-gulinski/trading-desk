@@ -6,25 +6,21 @@ from desk_domain.providers import FINNHUB
 from market_data_service.providers.finnhub.client import FinnhubClient
 from market_data_service.providers.finnhub.normalizer import normalize_quote, normalize_search_results
 from market_data_service.config import (
-    FINNHUB_API_KEY,
-    FINNHUB_BUDGET_PER_MINUTE,
-    FINNHUB_PROVIDER_LIMIT_PER_MINUTE,
-    FINNHUB_CLOSED_POLL_SECONDS,
     FINNHUB_MARKET_STATUS_REFRESH_SECONDS,
     FINNHUB_PROVIDER_CLOCK_LAG_SECONDS,
-    FINNHUB_TIER1_POLL_SECONDS,
-    FINNHUB_TIER2_POLL_SECONDS,
     FRESHNESS_THRESHOLD_MULTIPLIER,
-    SERVICE_NAME,
+    settings,
 )
 from market_data_service.provider_runtime import ProviderRuntime
 from market_data_service.symbol_quote_feed import SymbolQuoteFeed
 
-log = get_logger(SERVICE_NAME)
+log = get_logger(settings.runtime.service_name)
 
 
 def _tier_seconds(entry):
-    return FINNHUB_TIER1_POLL_SECONDS if entry.tier == 1 else FINNHUB_TIER2_POLL_SECONDS
+    if entry.tier == 1:
+        return settings.finnhub_tier1_poll_seconds
+    return settings.finnhub_tier2_poll_seconds
 
 
 class FinnhubFeed(SymbolQuoteFeed):
@@ -38,7 +34,7 @@ class FinnhubFeed(SymbolQuoteFeed):
         return {entry.symbol: self.client.quote(entry.symbol) for entry in entries}
 
     def normalize(self, entry, payload, received_at):
-        return normalize_quote(entry.symbol, entry.asset_class, entry.currency, payload, received_at)
+        return [normalize_quote(entry.symbol, entry.asset_class, entry.currency, payload, received_at)]
 
     def before_round(self, entries):
         now = time.monotonic()
@@ -57,14 +53,15 @@ class FinnhubFeed(SymbolQuoteFeed):
 
     def cadence_seconds(self, entry):
         if self.runtime.market_open() is False:
-            return FINNHUB_CLOSED_POLL_SECONDS
+            return settings.finnhub_closed_poll_seconds
         return _tier_seconds(entry)
 
     def classifier(self, entry):
         return {
             "stale_after_seconds": FRESHNESS_THRESHOLD_MULTIPLIER * _tier_seconds(entry)
             + FINNHUB_PROVIDER_CLOCK_LAG_SECONDS,
-            "closed_stale_after_seconds": FRESHNESS_THRESHOLD_MULTIPLIER * FINNHUB_CLOSED_POLL_SECONDS,
+            "closed_stale_after_seconds":
+                FRESHNESS_THRESHOLD_MULTIPLIER * settings.finnhub_closed_poll_seconds,
             "market_open": self.runtime.market_open(),
         }
 
@@ -86,21 +83,21 @@ class FinnhubFeed(SymbolQuoteFeed):
         closed = self.runtime.market_open() is False
         if closed:
             description = (
-                f"market closed — confirmation poll every {FINNHUB_CLOSED_POLL_SECONDS} s "
-                f"({FINNHUB_TIER1_POLL_SECONDS} s / {FINNHUB_TIER2_POLL_SECONDS} s when open)"
+                f"market closed — confirmation poll every {settings.finnhub_closed_poll_seconds} s "
+                f"({settings.finnhub_tier1_poll_seconds} s / {settings.finnhub_tier2_poll_seconds} s when open)"
             )
         else:
             description = (
-                f"every {FINNHUB_TIER1_POLL_SECONDS} s tier 1 (open trades + benchmark) · "
-                f"every {FINNHUB_TIER2_POLL_SECONDS} s watchlist"
+                f"every {settings.finnhub_tier1_poll_seconds} s tier 1 (open trades + benchmark) · "
+                f"every {settings.finnhub_tier2_poll_seconds} s watchlist"
             )
         return {
             "mode": "TIERED",
-            "tier1_seconds": FINNHUB_TIER1_POLL_SECONDS,
-            "tier2_seconds": FINNHUB_TIER2_POLL_SECONDS,
-            "closed_seconds": FINNHUB_CLOSED_POLL_SECONDS,
-            "current_cadence_seconds": FINNHUB_CLOSED_POLL_SECONDS if closed
-            else FINNHUB_TIER1_POLL_SECONDS,
+            "tier1_seconds": settings.finnhub_tier1_poll_seconds,
+            "tier2_seconds": settings.finnhub_tier2_poll_seconds,
+            "closed_seconds": settings.finnhub_closed_poll_seconds,
+            "current_cadence_seconds": settings.finnhub_closed_poll_seconds if closed
+            else settings.finnhub_tier1_poll_seconds,
             "description": description,
         }
 
@@ -109,9 +106,9 @@ feed = FinnhubFeed(
     FINNHUB,
     ProviderRuntime(
         FINNHUB,
-        bool(FINNHUB_API_KEY),
-        per_minute=FINNHUB_BUDGET_PER_MINUTE,
-        provider_minute_limit=FINNHUB_PROVIDER_LIMIT_PER_MINUTE,
+        bool(settings.finnhub_api_key),
+        per_minute=settings.finnhub_budget_per_minute,
+        provider_minute_limit=settings.finnhub_provider_limit_per_minute,
     ),
-    FinnhubClient(FINNHUB_API_KEY),
+    FinnhubClient(settings.finnhub_api_key),
 )
