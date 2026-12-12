@@ -13,22 +13,20 @@ def service_settings(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://localhost/unused")
 
 
-@pytest.mark.parametrize("delay_at", ["validation", "write"])
-def test_expiry_after_lock_wait(monkeypatch, delay_at):
+@pytest.mark.parametrize("expired_in_queue", [True, False])
+def test_expiry_before_or_during_execution(monkeypatch, expired_in_queue):
     from trade_action_service import worker
 
     order = SimpleNamespace(action_type="OPEN_TRADE", payload={}, received_monotonic=0)
-    clock = SimpleNamespace(monotonic=lambda: 0)
+    expired = worker.settings.order_max_age_seconds + 1
+    clock = SimpleNamespace(monotonic=lambda: expired if expired_in_queue else 0)
     monkeypatch.setattr(worker, "time", clock)
 
-    def wait(at):
-        if at == delay_at:
-            clock.monotonic = lambda: worker.settings.order_max_age_seconds + 1
-        return {}
+    def write(session, order):
+        assert not expired_in_queue
+        clock.monotonic = lambda: expired
 
-    monkeypatch.setitem(worker.VALIDATORS, "OPEN_TRADE", lambda *_: wait("validation"))
-    monkeypatch.setattr(worker, "PRE_TRADE_CHECKS", ())
-    monkeypatch.setattr(worker, "execute_order", lambda *_: wait("write"))
+    monkeypatch.setitem(worker.trade_handlers.ACTIONS, "OPEN_TRADE", write)
     monkeypatch.setattr(worker.trade_handlers, "rejected", lambda session, intent, reason: reason)
     assert worker._run_order(SimpleNamespace(begin_nested=nullcontext), order) == "order expired"
 

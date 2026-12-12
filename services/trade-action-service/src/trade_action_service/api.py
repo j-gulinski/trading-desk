@@ -6,13 +6,12 @@ from bottle import request, response
 from trade_action_service import order_queue
 from trade_action_service.trade_handlers import ACTIONS, OUTCOME_ACTIONS, REJECTED_EVENT
 from trade_action_service.trade_stream import hub
-from desk_domain.active_set import load_active_set
 from desk_domain.curve_registry import latest_curve_sets
 from desk_runtime.db import session_scope
 from desk_runtime.event_log import event_stream, first_outcome, relay_health, relay_started
 from desk_runtime.functions import utcnow
 from desk_domain.providers import QUOTE_PROVIDERS, supports_quotes
-from desk_domain.symbols import watchlist_spot_catalog
+from desk_domain.symbols import watched_providers, watchlist_items, watchlist_spot_catalog
 from desk_domain.term_schemas import public_term_schemas
 from desk_runtime.http import json_error, json_response
 from desk_runtime.lifecycle import add_health_fields, add_readiness_check, on_stop
@@ -80,34 +79,30 @@ def _normalize(body):
     return intent
 
 
-def _tradeable_instruments(session):
-    return sorted(
-        (
-            {
-                "symbol": entry.symbol,
-                "asset_class": entry.asset_class,
-                "currency": entry.currency,
-                "providers": sorted(
-                    provider for provider in QUOTE_PROVIDERS
-                    if entry.serves_open(provider)
-                ),
-                "capabilities": {
-                    provider: supports_quotes(provider, entry.asset_class)
-                    for provider in QUOTE_PROVIDERS
-                },
-            }
-            for entry in load_active_set(session).values() if entry.tradeable
-        ),
-        key=lambda item: item["symbol"],
-    )
+def _tradeable_instruments(items):
+    instruments = []
+    for item in items:
+        if item.retired_at is not None:
+            continue
+        watched = watched_providers(item.asset_class, item.providers)
+        capabilities = {p: supports_quotes(p, item.asset_class) for p in QUOTE_PROVIDERS}
+        instruments.append({
+            "symbol": item.symbol,
+            "asset_class": item.asset_class,
+            "currency": item.currency,
+            "providers": sorted(p for p in watched if capabilities.get(p)),
+            "capabilities": capabilities,
+        })
+    return instruments
 
 
 @app.route("/instruments/term-schemas")
 def term_schemas():
     with session_scope() as session:
-        spot_catalog = watchlist_spot_catalog(session)
+        items = watchlist_items(session)
+        spot_catalog = watchlist_spot_catalog(items)
         curves = latest_curve_sets(session)
-        instruments = _tradeable_instruments(session)
+        instruments = _tradeable_instruments(items)
     return json_response({
         "instruments": instruments,
         "schemas": public_term_schemas(spot_catalog, curves),

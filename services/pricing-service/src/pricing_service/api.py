@@ -13,7 +13,7 @@ from desk_pricing.curves import curve_position, discount_factor, par_rate, rate_
 from desk_pricing.provenance import pricing_provenance
 from desk_runtime.db import session_scope
 from desk_domain.active_set import load_active_set
-from desk_domain.term_schemas import checked_terms
+from desk_domain.term_schemas import checked_contract
 from desk_domain.quotes import execution_price
 from desk_domain.trade_rules import validate_quantity, validate_side
 from desk_pricing.valuation import position_value
@@ -24,7 +24,7 @@ log = get_logger(settings.runtime.service_name)
 app = bottle.Bottle()
 
 
-def _preview_revisions(terms, inputs):
+def _preview_revisions(instrument, inputs):
     spot = inputs.get("spot") or {}
 
     def spot_revision():
@@ -42,7 +42,7 @@ def _preview_revisions(terms, inputs):
         if not curve:
             return None
         return {
-            "curve_name": terms.get("discount_curve"),
+            "curve_name": instrument.discount_curve,
             "as_of_date": curve.get("as_of_date"),
             "received_at": curve.get("received_at"),
         }
@@ -132,27 +132,22 @@ def price_preview():
     if body.get("terms") is not None:
         try:
             with session_scope() as session:
-                terms = checked_terms(session, body.get("asset_class"), body["terms"])
+                instrument = checked_contract(session, body.get("asset_class"), body["terms"], symbol)
         except ValueError as error:
             log.warning("price_preview_rejected", symbol=symbol,
                         asset_class=body.get("asset_class"), reason=str(error))
             return json_error(str(error), 400, symbol=symbol)
     else:
-        with session_scope() as session:
-            entry = load_active_set(session).get((symbol or "").strip().upper())
-        terms = (
-            {"asset_class": entry.asset_class, "currency": entry.currency}
-            if entry is not None else None
-        )
-        if terms is None:
-            log.warning("price_preview_rejected", symbol=symbol, reason="instrument not found")
+        symbol = (symbol or "").strip().upper()
+        entry = load_active_set(symbol).get(symbol)
+        if entry is None:
             return json_error("instrument not found", 404, symbol=symbol)
+        instrument = instrument_for(entry.asset_class, symbol, {"currency": entry.currency})
     raw_provider = body.get("market_data_provider")
     if raw_provider is not None and not isinstance(raw_provider, str):
         return json_error("market_data_provider must be text", 400)
     provider = (raw_provider or "").strip().upper() or None
     try:
-        instrument = instrument_for(terms["asset_class"], symbol, terms)
         side = validate_side(instrument, body["side"]) if body.get("side") is not None else None
         if body.get("quantity") is not None:
             quantity = validate_quantity(instrument, body["quantity"])
@@ -167,7 +162,7 @@ def price_preview():
     priced = instrument.price(inputs)
     if priced is None:
         log.warning("price_preview_unavailable", symbol=symbol,
-                    asset_class=terms["asset_class"], provider=provider)
+                    asset_class=instrument.asset_class, provider=provider)
         return json_error(
             f"{quote_provider} has no current quote for {symbol}"
             if not instrument.uses_curve()
@@ -175,7 +170,7 @@ def price_preview():
             503,
             symbol=symbol,
         )
-    revisions = _preview_revisions(terms, inputs)
+    revisions = _preview_revisions(instrument, inputs)
     if not _revisions_match(body.get("expected_market_revisions"), revisions):
         return json_error(
             "pricing market data is catching up; retry the preview", 409,
@@ -189,12 +184,12 @@ def price_preview():
     provenance = pricing_provenance(
         instrument.model, inputs.get("curve"), getattr(instrument, "maturity_years", None),
     )
-    log.info("price_preview", symbol=symbol, asset_class=terms["asset_class"],
+    log.info("price_preview", symbol=symbol, asset_class=instrument.asset_class,
              provider=provider, side=side, price=str(price))
     return json_response({
         "symbol": symbol,
-        "asset_class": terms["asset_class"],
-        "currency": terms.get("currency", "USD"),
+        "asset_class": instrument.asset_class,
+        "currency": instrument.currency,
         "market_data_provider": quote_provider if needs_spot else None,
         **priced,
         "price": price,

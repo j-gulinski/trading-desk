@@ -1,68 +1,25 @@
-"""Split validated terms into what the instrument row stores and what trade metadata
-keeps, and rebuild the full terms the pricing and trade code consume."""
-
-from dataclasses import dataclass
+"""Read the stored contract and keep execution evidence out of the pricing model."""
 
 from desk_domain.instruments import instrument_type_for
 
 
-@dataclass(frozen=True)
-class ContractData:
-    terms: dict
-    pricing: dict
-    opening: dict
-    closing: dict
-
-    def metadata(self):
-        return {"pricing": self.pricing, "open": self.opening, "close": self.closing}
-
-
-def split_terms(instrument):
-    contract = instrument.contract()
-    pricing = instrument.pricing()
-    ignored = set(contract) | set(pricing) | set(instrument.derived()) | {
-        "asset_class", "currency", "settlement_currency", instrument.underlying_field,
-    }
-    opening, closing = {}, {}
-    for key, value in instrument.extras.items():
-        if key.startswith("close_"):
-            closing[key.removeprefix("close_")] = value
-        elif key not in ignored:
-            opening[key] = value
-    return ContractData(contract, pricing, opening, closing)
+def trade_instrument(trade):
+    row = trade.instrument
+    kind = instrument_type_for(row.asset_class)
+    pricing = (trade.trade_metadata or {}).get("pricing") or {}
+    data = {**(row.terms or {}), **pricing, "currency": row.currency}
+    if data.get("model", kind.model) not in (kind.models or (kind.model,)):
+        raise ValueError(f"unsupported pricing model for {kind.asset_class}")
+    if kind.underlying_field:
+        data[kind.underlying_field] = row.underlying.symbol
+    return kind.from_dict(row.symbol, data)
 
 
-def effective_terms(instrument_type, currency, contract, metadata, underlying_symbol=None):
-    pricing = metadata.get("pricing") or {}
-    allowed = set(instrument_type.models) or {instrument_type.model}
-    name = pricing.get("model") or (contract or {}).get("model") or instrument_type.model
-    if name not in allowed:
-        raise ValueError(f"unsupported pricing model for {instrument_type.asset_class}")
-    data = {
+def trade_terms(trade, instrument):
+    """The event and blotter expose both the contract and its execution history."""
+    metadata = trade.trade_metadata or {}
+    return {
+        **instrument.as_terms(),
         **(metadata.get("open") or {}),
-        **pricing,
-        **(contract or {}),
-        "model": name,
-        "currency": currency,
+        **{f"close_{key}": value for key, value in (metadata.get("close") or {}).items()},
     }
-    data.update({f"close_{key}": value for key, value in (metadata.get("close") or {}).items()})
-    if instrument_type.has_field("settlement_currency"):
-        data["settlement_currency"] = currency
-    if underlying_symbol is not None and instrument_type.underlying_field:
-        data[instrument_type.underlying_field] = underlying_symbol
-    return instrument_type.from_dict("", data).as_terms()
-
-
-def trade_terms(trade):
-    instrument = trade.instrument
-    return effective_terms(
-        instrument_type_for(instrument.asset_class), instrument.currency, instrument.terms,
-        trade.trade_metadata or {},
-        instrument.underlying.symbol if instrument.underlying else None,
-    )
-
-
-def with_close_metadata(metadata, provenance):
-    return {**(metadata or {}), "close": {
-        key.removeprefix("close_"): value for key, value in provenance.items()
-    }}

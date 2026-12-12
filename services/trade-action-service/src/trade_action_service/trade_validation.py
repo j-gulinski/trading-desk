@@ -1,258 +1,131 @@
-import uuid
-from datetime import datetime, time as day_time, timezone
+"""Resolve the order's instrument and check one execution price against the ticket."""
 
-from trade_action_service import market_state, repository
-from trade_action_service.config import settings
-from desk_domain.contract_data import trade_terms
-from desk_domain.active_set import load_active_set
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
+from uuid import UUID
+
 from desk_domain.curve_registry import load_curve
-from desk_domain.freshness import FreshnessState
-from desk_domain.instruments import instrument_for, instrument_type_for
-from desk_domain.trade_rules import price_move_error, validate_position, validate_price
-from desk_pricing.provenance import pricing_provenance
+from desk_domain.freshness import FreshnessState, classify
+from desk_domain.instruments import instrument_type_for
 from desk_domain.providers import QUOTE_PROVIDERS, supports_quotes
-from desk_domain.symbols import is_valid_symbol, model_contract_symbol
-from desk_domain.term_schemas import checked_terms
+from desk_domain.quotes import PriceBasis, execution_price
+from desk_domain.symbols import model_contract_symbol
+from desk_domain.term_schemas import checked_contract
+from desk_domain.trade_rules import price_move_error, validate_price
+from desk_pricing.provenance import pricing_provenance
+from desk_runtime.functions import utcnow
+from trade_action_service import repository
+from trade_action_service.config import settings
 
 
-CLOSING_SIDE = {"BUY": "SELL", "SELL": "BUY"}
-# Actions executed at a price: they pass PRE_TRADE_CHECKS and expire with age.
-PRICED_ACTIONS = frozenset({"OPEN_TRADE", "CLOSE_TRADE"})
-ORDER_EXPIRED = "order expired"
-# Raised by the age check, validation, PRE_TRADE_CHECKS or an open's insert, these reject the
-# order; anything else is a processing error.
-PLAN_ERRORS = (ValueError, TypeError, ArithmeticError)
+@dataclass(frozen=True)
+class ExecutionQuote:
+    price: Decimal
+    provider: str | None
+    provider_timestamp: datetime | None
+    snapshot_id: UUID | None
+    state: FreshnessState
+    basis: str
+    provenance: dict
 
 
-def _resolve_terms(session, intent, instrument_type, active):
-    asset_class = instrument_type.asset_class
-    custom = intent.get("terms")
-    if custom is not None:
-        return checked_terms(session, asset_class, custom)
-    if instrument_type.fields:
-        raise ValueError(f"{asset_class} requires instrument terms")
-    entry = active.get(intent.get("symbol"))
-    if entry is None or entry.asset_class != asset_class or not entry.tradeable:
-        raise ValueError("symbol is not tradeable for this asset class")
-    return {"asset_class": entry.asset_class, "currency": entry.currency}
+def opening_instrument(session, intent):
+    kind = instrument_type_for(intent["asset_class"])
+    terms = intent.get("terms")
+    if kind.symbol_prefix:
+        symbol = model_contract_symbol(kind, intent["trade_id"])
+        instrument = checked_contract(session, kind.asset_class, terms, symbol)
+        if not kind.needs_quote:
+            return instrument, None
+        symbol = instrument.quote_symbol
+    else:
+        if terms is not None:
+            raise ValueError(f"{kind.asset_class} does not accept custom terms")
+        symbol = intent.get("symbol")
+        if not symbol:
+            raise ValueError("symbol is required")
 
-
-def _resolve_provider(symbol, provider, active):
-    entry = active.get(symbol)
-    if entry is None or not entry.tradeable:
-        raise ValueError(f"{symbol} is not tradeable")
+    provider = intent.get("market_data_provider")
     if not provider:
-        raise ValueError(f"market data provider is required for {entry.asset_class}")
+        raise ValueError(f"market data provider is required for {kind.asset_class}")
     if provider not in QUOTE_PROVIDERS:
         raise ValueError(f"unknown market data provider {provider}")
-    if not supports_quotes(provider, entry.asset_class):
-        raise ValueError(f"{provider} cannot quote {entry.asset_class}")
-    if not entry.serves_open(provider):
-        raise ValueError(f"{symbol} is not watched on {provider}")
-    return provider
+    # Keep the watchlist membership stable through execution, including an option's underlying.
+    listed = repository.lock_watched(session, symbol, provider)
+    if not supports_quotes(provider, listed.asset_class):
+        raise ValueError(f"{provider} cannot quote {listed.asset_class}")
+    if kind.symbol_prefix:
+        if listed.asset_class not in kind.underlying_asset_classes or listed.currency != instrument.currency:
+            raise ValueError("underlying does not match the contract")
+    else:
+        if listed.asset_class != kind.asset_class:
+            raise ValueError("symbol is not tradeable for this asset class")
+        instrument = kind(symbol, listed.currency)
+    return instrument, listed
 
 
-def _quoted_plan(session, instrument, symbol, provider, side, seen, allow_stale=False):
-    quote, state = market_state.current_quote(session, provider, symbol)
-    return {
-        "instrument": instrument, "provider": provider, "symbol": symbol, "seen": seen,
-        "quote": quote, "price": quote.price_for(side) if quote is not None else None,
-        "model": False, "quotes": ((provider, symbol, state),), "allow_stale": allow_stale,
-        "stale_curve": None,
-    }
-
-
-def _as_of_timestamp(as_of_text):
-    return datetime.combine(
-        datetime.strptime(as_of_text, "%Y-%m-%d").date(),
-        day_time(0, 0),
-        tzinfo=timezone.utc,
+def _spot(session, instrument, provider, closing):
+    symbol = instrument.quote_symbol
+    row, snapshot_id = repository.current_quote(session, provider, symbol)
+    if row is None:
+        raise ValueError(f"{provider} has no current quote for {symbol}")
+    if row.currency != instrument.currency:
+        raise ValueError("execution does not match instrument currency")
+    state = classify(
+        row.provider_timestamp, row.received_at, utcnow(), row.stale_after_seconds,
+        row.market_open, row.closed_stale_after_seconds, row.quote_grade,
     )
+    if state is FreshnessState.MISSING:
+        raise ValueError(f"{provider} has no current quote for {symbol}")
+    if not closing and state is FreshnessState.STALE:
+        raise ValueError(f"the {provider} quote for {symbol} is stale")
+    if not closing and state is FreshnessState.EOD:
+        raise ValueError(f"the {provider} quote for {symbol} is an end-of-day close")
+    return row, state, snapshot_id
 
 
-def _model_plan(session, instrument, provider, seen, *, allow_stale=False, stale_ack=False):
-    plan = {
-        "instrument": instrument, "provider": provider, "seen": seen, "quote": None,
-        "price": None, "model": True, "quotes": (), "allow_stale": allow_stale,
-        "stale_curve": None, "provenance": {},
-    }
-    curve = None
+def execution_quote(session, instrument, intent, provider, side, *, closing=False):
+    seen = validate_price(instrument, intent.get("client_seen_price"), "client_seen_price")
+    curve = spot = snapshot_id = None
+    provenance = {}
     if instrument.uses_curve():
         name = instrument.discount_curve
         curve = load_curve(name, session=session)
         if curve is None:
             raise ValueError(f"no stored {name} curve set is available yet")
-        if curve.get("stale") and not allow_stale and not stale_ack:
-            plan["stale_curve"] = name
-    underlying = instrument.quote_symbol
-    underlying_quote = None
-    if underlying:
-        underlying_quote, state = market_state.current_quote(session, provider, underlying)
-        plan["quotes"] = ((provider, underlying, state),)
-    # A plan PRE_TRADE_CHECKS will reject is returned unfinished: its inputs may not price,
-    # and the checks then reject it with the reason it failed first.
-    if quote_freshness_error(plan):
-        return plan
-    result = instrument.price({
-        "curve": curve, "spot": {"mid": underlying_quote.mid} if underlying_quote else {},
-    })
-    plan["price"] = result["price"] if result else None
-    if price_band_error(plan):
-        return plan
-    if underlying_quote is not None:
-        quote_time = underlying_quote.provider_timestamp
-        quote_state = underlying_quote.state
-        snapshot_id = underlying_quote.snapshot_id
+        if curve["stale"] and not closing:
+            if intent.get("stale_curve_acknowledged") is not True:
+                raise ValueError(f"stale curve acknowledgement is required for {name}")
+            provenance["stale_curve_acknowledged"] = [name]
+        provenance.update(discount_curve_provider=curve["provider"],
+                          discount_curve_as_of=curve["as_of_date"])
+    if instrument.needs_quote:
+        spot, state, snapshot_id = _spot(session, instrument, provider, closing)
+        observed_at = spot.provider_timestamp
     else:
-        quote_time = _as_of_timestamp(curve["as_of_date"])
-        quote_state = FreshnessState.LIVE
-        snapshot_id = None
-    plan["quote"] = market_state.ModelQuote(
-        instrument.currency, quote_state,
-        provider_timestamp=quote_time,
-        snapshot_id=snapshot_id,
-    )
-    provenance = {"pricing_provenance": pricing_provenance(
-        instrument.model, curve, getattr(instrument, "maturity_years", None),
-    )}
-    if curve is not None:
-        provenance["discount_curve_provider"] = curve["provider"]
-        provenance["discount_curve_as_of"] = curve["as_of_date"]
-        if curve.get("stale") and not allow_stale:
-            provenance["stale_curve_acknowledged"] = [instrument.discount_curve]
-    plan["provenance"] = provenance
-    return plan
-
-
-def quote_freshness_error(plan):
-    """The reason a plan's quotes or curve are not fresh enough to execute on, or None. A
-    close accepts stale quotes (allow_stale), never a missing one."""
-    if plan["stale_curve"]:
-        return f"stale curve acknowledgement is required for {plan['stale_curve']}"
-    for provider, symbol, state in plan["quotes"]:
-        if state is FreshnessState.MISSING:
-            return f"{provider} has no current quote for {symbol}"
-        if plan["allow_stale"]:
-            continue
-        if state is FreshnessState.STALE:
-            return f"the {provider} quote for {symbol} is stale"
-        if state is FreshnessState.EOD:
-            return f"the {provider} quote for {symbol} is an end-of-day close"
-    return None
-
-
-def price_band_error(plan):
-    """The reason a plan has no usable price or its price moved past the tolerance from the
-    price the client saw, or None."""
-    price = plan["price"]
-    if plan["model"]:
-        if price is None or not price.is_finite():
-            return "the supplied model inputs did not produce a finite value"
-        subject = "model value"
-    else:
-        if price is None or price <= 0:
-            return f"{plan['provider']} has no usable price for {plan['symbol']}"
-        subject = "price"
-    return price_move_error(
-        plan["instrument"], price, plan["seen"], subject, settings.trade_price_tolerance_pct,
-    )
-
-
-def check_quote_freshness(plan):
-    error = quote_freshness_error(plan)
-    if error:
-        raise ValueError(error)
-
-
-def check_price_band(plan):
-    error = price_band_error(plan)
-    if error:
-        raise ValueError(error)
-
-
-# Run in this order on every open and close plan, after validation and before execution.
-PRE_TRADE_CHECKS = (check_quote_freshness, check_price_band)
-
-
-def check_order_age(order, now):
-    """Rejects an open or close that waited too long to execute at today's price; now is
-    time.monotonic() at this attempt."""
-    if now - order.received_monotonic > settings.order_max_age_seconds:
-        raise ValueError(ORDER_EXPIRED)
-
-
-def validate_open(session, intent):
-    """Return the execution plan for an open, or raise ValueError with the reason.
-    Quote freshness and the price band are checked on the plan by PRE_TRADE_CHECKS."""
-    book = repository.lock_active_book(session, uuid.UUID(intent["book_id"]))
-    if book is None:
-        raise ValueError("unknown or inactive book")
-    asset_class = intent.get("asset_class")
-    if book.expected_asset_class != asset_class:
-        raise ValueError(f"{book.name} takes {book.expected_asset_class}, not {asset_class}")
-    instrument_type = instrument_type_for(asset_class)
-    active = load_active_set(session)
-    terms = _resolve_terms(session, intent, instrument_type, active)
-    instrument = instrument_for(asset_class, intent.get("symbol"), terms)
-    _, seen = validate_position(instrument, intent.get("side"), intent.get("quantity"),
-                                intent.get("client_seen_price"), "client_seen_price")
-    if instrument.symbol_prefix is not None:
-        intent["symbol"] = model_contract_symbol(instrument, intent.get("trade_id"))
-        if not is_valid_symbol(intent["symbol"]):
-            raise ValueError("could not assign a contract reference")
-        instrument.symbol = intent["symbol"]
+        observed_at = datetime.fromisoformat(curve["as_of_date"]).replace(tzinfo=timezone.utc)
+        state = FreshnessState.LIVE
         provider = None
-        if instrument.needs_quote:
-            provider = _resolve_provider(
-                instrument.quote_symbol, intent.get("market_data_provider"), active,
-            )
-        plan = _model_plan(
-            session, instrument, provider, seen,
-            stale_ack=intent.get("stale_curve_acknowledged") is True,
-        )
-        instrument.extras.update(plan["provenance"])
-        return plan
-    provider = _resolve_provider(intent.get("symbol"), intent.get("market_data_provider"), active)
-    return _quoted_plan(session, instrument, intent.get("symbol"), provider, intent.get("side"), seen)
 
-
-def validate_close(session, intent):
-    """Return the execution plan for a close, or raise ValueError with the reason."""
-    trade = repository.active_trade(session, uuid.UUID(intent["trade_id"]))
-    if trade is None:
-        raise ValueError("trade is not open")
-    instrument = instrument_for(trade.instrument.asset_class, trade.instrument.symbol,
-                                trade_terms(trade))
-    seen = validate_price(instrument, intent.get("client_seen_price"), "client_seen_price")
-    provider = trade.market_data_provider
-    if instrument.symbol_prefix is not None:
-        plan = _model_plan(session, instrument, provider, seen, allow_stale=True)
-        plan["close_provenance"] = {
-            f"close_{key}": value for key, value in plan["provenance"].items()
-        }
+    if instrument.ticket_kind == "spot":
+        price = execution_price(spot.bid, spot.ask, spot.mid, side)
+        if price is None or price <= 0:
+            raise ValueError(f"{provider} has no usable price for {instrument.symbol}")
+        quoted = spot.ask if side == "BUY" else spot.bid
+        basis = PriceBasis.BID_ASK.value if quoted is not None else spot.price_basis
+        subject = "price"
     else:
-        plan = _quoted_plan(
-            session, instrument, trade.instrument.symbol, provider,
-            CLOSING_SIDE[trade.side], seen, allow_stale=True,
+        result = instrument.price({"curve": curve, "spot": {"mid": spot.mid} if spot else None})
+        if result is None:
+            raise ValueError("the supplied model inputs did not produce a finite value")
+        price = result["price"]
+        provenance["pricing_provenance"] = pricing_provenance(
+            instrument.model, curve, instrument.maturity_years,
         )
-    return {**plan, "trade": trade}
+        basis, subject = "MODEL_PV", "model value"
 
-
-def validate_reassign(session, intent):
-    """Return the source and target books for a reassign, or raise ValueError with the reason."""
-    source_id = uuid.UUID(intent["book_id"])
-    target_id = uuid.UUID(intent["target_book_id"])
-    source = repository.get_book(session, source_id)
-    target = repository.lock_active_book(session, target_id)
-    if source is None or target is None or source_id == target_id:
-        raise ValueError("unknown or same book")
-    if source.expected_asset_class != target.expected_asset_class:
-        raise ValueError("asset class mismatch")
-    return {"source": source, "target": target}
-
-
-VALIDATORS = {
-    "OPEN_TRADE": validate_open,
-    "CLOSE_TRADE": validate_close,
-    "REASSIGN_TRADES": validate_reassign,
-}
+    error = price_move_error(instrument, price, seen, subject, settings.trade_price_tolerance_pct)
+    if error:
+        raise ValueError(error)
+    return ExecutionQuote(price, provider, observed_at, snapshot_id, state, basis, provenance)

@@ -6,7 +6,7 @@ import math
 from desk_domain.curve_registry import latest_curve_sets
 from desk_domain.instruments import CURVE_FIELDS, INSTRUMENT_TYPES, instrument_type_for, type_view
 from desk_domain.pricing import public_models
-from desk_domain.symbols import watchlist_spot_catalog
+from desk_domain.symbols import watchlist_items, watchlist_spot_catalog
 
 
 def curve_currencies(curves):
@@ -130,7 +130,7 @@ def _number(field, value):
         raise ValueError(f"{field['name']} must be a number")
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValueError(f"{field['name']} must be a number") from None
     if not math.isfinite(number):
         raise ValueError(f"{field['name']} must be a finite number")
@@ -151,68 +151,47 @@ def _selected_model(instrument_type, raw):
     models = instrument_type.models
     if not models:
         return None
-    name = raw.get("model") or instrument_type.model
-    if name not in models:
+    name = raw.get("model", instrument_type.model)
+    if not isinstance(name, str) or name not in models:
         raise ValueError(f"unsupported pricing model {name} for {instrument_type.asset_class}")
     return name
 
 
-def validate_terms(asset_class, raw, spot_catalog=None, curves=()):
-    try:
-        instrument_type = instrument_type_for(asset_class)
-    except ValueError as exc:
-        return None, str(exc)
+def checked_contract(session, asset_class, raw, symbol=""):
+    """Build the same validated contract for preview and execution."""
+    instrument_type = instrument_type_for(asset_class)
     if not instrument_type.fields:
-        return None, f"{asset_class} does not accept custom terms"
+        raise ValueError(f"{asset_class} does not accept custom terms")
     if not isinstance(raw, dict):
-        return None, "terms must be an object"
-    try:
-        selected = _selected_model(instrument_type, raw)
-    except ValueError as exc:
-        return None, str(exc)
+        raise ValueError("terms must be an object")
+    selected = _selected_model(instrument_type, raw)
     needs_curve = selected is None or instrument_type.models[selected]["needs_curve"]
+    curves = latest_curve_sets(session) if needs_curve else ()
+    spot_catalog = {}
+    if instrument_type.underlying_field:
+        symbol_value = raw.get(instrument_type.underlying_field)
+        if isinstance(symbol_value, str):
+            spot_catalog = watchlist_spot_catalog(watchlist_items(session, symbol_value))
     skip = set() if needs_curve else set(CURVE_FIELDS) | {"volatility"}
 
-    spot_catalog = spot_catalog or {}
-    terms = dict(instrument_type.defaults)
-    for name in skip:
-        terms.pop(name, None)
+    terms = {key: value for key, value in instrument_type.defaults.items() if key not in skip}
     for field in instrument_type.fields:
         name = field["name"]
         if name in skip:
             continue
         value = raw.get(name, terms.get(name))
         if value is None or value == "":
-            return None, f"missing term: {name}"
+            raise ValueError(f"missing term: {name}")
         if field["type"] == "choice":
             if value not in _field_choices(instrument_type, field, spot_catalog, curves):
-                return None, f"invalid {name}"
+                raise ValueError(f"invalid {name}")
             terms[name] = value
-            continue
-        try:
+        else:
             terms[name] = _number(field, value)
-        except ValueError as exc:
-            return None, str(exc)
     if selected is not None:
         terms["model"] = selected
-
-    terms["asset_class"] = asset_class
     terms["currency"] = _terms_currency(instrument_type, terms, spot_catalog)
-    try:
-        instrument_type.from_dict("", terms)
-    except (KeyError, TypeError, ValueError) as exc:
-        return None, str(exc)
-
-    guard_error = _curve_guards(instrument_type, terms, curves)
-    if guard_error is not None:
-        return None, guard_error
-    return terms, None
-
-
-def checked_terms(session, asset_class, raw):
-    terms, error = validate_terms(
-        asset_class, raw, watchlist_spot_catalog(session), latest_curve_sets(session),
-    )
-    if terms is None:
+    error = _curve_guards(instrument_type, terms, curves)
+    if error:
         raise ValueError(error)
-    return terms
+    return instrument_type.from_dict(symbol, terms)

@@ -2,8 +2,8 @@ import uuid
 
 from sqlalchemy import func
 
-from desk_domain.contract_data import trade_terms
-from desk_domain.instruments import instrument_for, instrument_type_for, type_view_for
+from desk_domain.contract_data import trade_instrument, trade_terms
+from desk_domain.instruments import instrument_type_for, type_view_for
 from desk_domain.models import AuditLog, Book, Instrument, Trade, Valuation
 from desk_domain.trade_records import closed_totals
 from desk_runtime.db import session_scope
@@ -11,8 +11,7 @@ from desk_runtime.db import session_scope
 
 def _trade_record(trade: Trade) -> dict:
     asset_class = trade.instrument.asset_class
-    terms = trade_terms(trade)
-    instrument = instrument_for(asset_class, trade.instrument.symbol, terms)
+    instrument = trade_instrument(trade)
     return {
         "trade_id": str(trade.trade_id),
         "book_id": str(trade.book_id),
@@ -39,7 +38,7 @@ def _trade_record(trade: Trade) -> dict:
         "client_seen_price": trade.client_seen_price,
         "source": trade.source,
         "created_by_service": trade.created_by_service,
-        "terms": terms,
+        "terms": trade_terms(trade, instrument),
         "model_priced": instrument_type_for(asset_class).ticket_kind != "spot",
     }
 

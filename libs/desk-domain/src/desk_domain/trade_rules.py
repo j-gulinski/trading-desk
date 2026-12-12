@@ -45,12 +45,6 @@ def validate_quantity(instrument: FinancialInstrument, quantity):
     return quantity
 
 
-def validate_position(instrument: FinancialInstrument, side, quantity, price, price_field="trade_price"):
-    validate_side(instrument, side)
-    quantity = validate_quantity(instrument, quantity)
-    return quantity, validate_price(instrument, price, price_field)
-
-
 def price_move_error(instrument: FinancialInstrument, executed, seen, subject, tolerance_pct):
     """Why executed moved past tolerance_pct from the seen price, or None.
 

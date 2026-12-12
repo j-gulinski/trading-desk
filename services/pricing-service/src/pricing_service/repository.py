@@ -8,8 +8,7 @@ from decimal import Decimal
 
 from pricing_service.config import settings
 from desk_pricing.valuation import pnl, position_value
-from desk_domain.contract_data import trade_terms
-from desk_domain.instruments import instrument_for
+from desk_domain.contract_data import trade_instrument, trade_terms
 from desk_runtime.db import session_scope
 from desk_runtime.event_log import last_event_id
 from desk_runtime.functions import utcnow
@@ -149,10 +148,11 @@ def _finalize(session, trade_id=None):
     finals = []
     # Skipping a locked close would advance the stream offset past an unfinished trade.
     for trade, book_name in query.with_for_update(of=Trade):
-        metadata = trade_terms(trade)
+        instrument = trade_instrument(trade)
+        metadata = trade_terms(trade, instrument)
         quantity = trade.quantity
         trade_price = trade.trade_price
-        multiplier = int(metadata.get("multiplier", 1))
+        multiplier = instrument.multiplier
         valuation_provider = trade.market_data_provider or metadata.get(
             "close_discount_curve_provider"
         ) or metadata.get("discount_curve_provider")
@@ -184,9 +184,7 @@ def _finalize(session, trade_id=None):
             side=trade.side,
             quantity=quantity,
             trade_price=trade_price,
-            quoted_price=instrument_for(
-                trade.instrument.asset_class, trade.instrument.symbol, metadata,
-            ).quoted_price(close_price),
+            quoted_price=instrument.quoted_price(close_price),
             multiplier=multiplier,
             fair_value=fair_value,
             unrealized_pnl=Decimal("0"),

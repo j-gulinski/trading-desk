@@ -26,7 +26,6 @@ COUNTERS = ("accepted", "duplicates", "refused_full", "executed", "rejected", "f
 class Order:
     client_request_id: str
     action_type: str
-    # The normalized request; each attempt works on its own copy.
     payload: dict
     received_at: datetime
     received_monotonic: float

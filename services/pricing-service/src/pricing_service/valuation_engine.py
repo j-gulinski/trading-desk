@@ -15,7 +15,6 @@ from desk_runtime.background_writer import BackgroundWriter
 from desk_runtime.functions import get_iso_timestamp, utcnow
 from desk_runtime.logging_config import get_logger
 from desk_domain.audit import AuditEvent, write_audits
-from desk_domain.contract_data import split_terms
 from desk_domain.curves import curve_stale_at
 from desk_domain.valuation_records import ValuationRecord
 
@@ -145,7 +144,7 @@ def value_trade(trade):
             "stale_at": stale_at,
             "current_price": str(price),
             "multiplier": multiplier,
-            "pricing": split_terms(instrument).pricing,
+            "pricing": instrument.pricing(),
             "spot_source": {
                 key: spot.get(key) for key in ("provider", "provider_timestamp", "received_at")
             } if spot else None,

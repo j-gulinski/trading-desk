@@ -3,20 +3,15 @@
 A retry always looks up the committed outcome first, including after an uncertain commit.
 """
 
-import copy
 import queue
 import threading
 import time
 
 import structlog
 
-from trade_action_service import order_queue, repository, trade_handlers
+from trade_action_service import order_queue, trade_handlers
 from trade_action_service.config import settings
 from trade_action_service.trade_stream import wake_relay
-from trade_action_service.trade_validation import (
-    ORDER_EXPIRED, PLAN_ERRORS, PRE_TRADE_CHECKS, PRICED_ACTIONS, VALIDATORS, check_order_age,
-)
-from desk_domain.contract_data import with_close_metadata
 from desk_runtime import lifecycle
 from desk_runtime.db import is_database_unavailable, session_scope, sqlstate
 from desk_runtime.event_log import append_event, first_outcome
@@ -25,66 +20,31 @@ from desk_runtime.logging_config import get_logger
 log = get_logger(settings.runtime.service_name)
 
 GET_TIMEOUT_SECONDS = 1.0
+ORDER_EXPIRED = "order expired"
 
 
 class _DrainExpired(Exception):
     """The shutdown drain ran out of time before this order finished."""
 
 
-def execute_order(session, order, plan):
-    """Executes a planned order at the price its checks accepted and returns what the outcome
-    records: the new trade's id, the closed trade's book and time, or the moved trade ids.
-    Returns None when the trade to close is no longer open."""
-    if order.action_type == "OPEN_TRADE":
-        trade_id = repository.insert_trade(
-            session, plan["intent"], plan["instrument"], plan["provider"], plan["price"],
-            plan["quote"],
-        )
-        if trade_id is None:
-            # The outcome lookup found no event for this key, yet a trade holds it: a trade
-            # written before the event log. Left for an operator, never repaired here.
-            log.error("order key held by trade without outcome",
-                      client_request_id=order.client_request_id)
-            raise RuntimeError("a trade with this client_request_id has no outcome event")
-        return {"trade_id": trade_id}
-    if order.action_type == "CLOSE_TRADE":
-        trade = plan["trade"]
-        metadata = with_close_metadata(trade.trade_metadata, plan.get("close_provenance") or {})
-        closed = repository.close_trade(session, trade.trade_id, plan["price"],
-                                        plan["intent"].get("close_reason"), plan["quote"],
-                                        metadata)
-        if closed is None:
-            return None
-        return {"book_id": closed.book_id, "closed_at": closed.closed_at}
-    return {"trade_ids": repository.reassign_active_trades(
-        session, plan["source"].book_id, plan["target"].book_id,
-    )}
+def _check_age(order):
+    if order.action_type != "REASSIGN_TRADES" and (
+        time.monotonic() - order.received_monotonic > settings.order_max_age_seconds
+    ):
+        raise ValueError(ORDER_EXPIRED)
 
 
 def _run_order(session, order):
-    # Validation rewrites parts of the intent (a model contract's symbol), so every attempt
-    # starts from the order as received.
-    intent = copy.deepcopy(order.payload)
-    priced = order.action_type in PRICED_ACTIONS
     try:
-        if priced:
-            check_order_age(order, time.monotonic())
+        _check_age(order)
+        # SQL can wait on locks. Roll back even a completed write if the price
+        # expired while waiting, then commit the rejection in the outer transaction.
         with session.begin_nested():
-            plan = {**VALIDATORS[order.action_type](session, intent), "intent": intent}
-            if priced:
-                check_order_age(order, time.monotonic())
-                for check in PRE_TRADE_CHECKS:
-                    check(plan)
-            execution = execute_order(session, order, plan)
-            # INSERT/UPDATE can themselves wait for locks. Roll back the effect and
-            # any new instrument before recording an expiry in the outer transaction.
-            if priced:
-                check_order_age(order, time.monotonic())
-    except PLAN_ERRORS as error:
-        return trade_handlers.rejected(session, intent, str(error))
-    if execution is None:
-        return trade_handlers.rejected(session, intent, "trade is not open")
-    return trade_handlers.executed(session, intent, plan, execution)
+            outcome = trade_handlers.ACTIONS[order.action_type](session, order)
+            _check_age(order)
+            return outcome
+    except (ValueError, ArithmeticError) as error:
+        return trade_handlers.rejected(session, order.payload, str(error))
 
 
 def _attempt(order, failure=None):
@@ -94,7 +54,9 @@ def _attempt(order, failure=None):
         if failure is None:
             outcome = _run_order(session, order)
         else:
-            outcome = trade_handlers.failed(session, order.payload, failure)
+            outcome = trade_handlers.rejected(
+                session, order.payload, trade_handlers.PROCESSING_FAILED, error=failure,
+            )
         append_event(session, outcome.event_type, outcome.payload,
                      client_request_id=order.client_request_id)
     return outcome

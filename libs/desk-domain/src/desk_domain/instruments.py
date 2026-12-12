@@ -20,7 +20,6 @@ DEFAULT_VOLATILITY = 0.22
 IRS_PAYMENTS_PER_YEAR = {"3M": 4, "6M": 2}
 
 CURVE_FIELDS = ("discount_curve",)
-_EDGE_KEYS = frozenset({"asset_class", "currency", "settlement_currency", "model"})
 
 
 class PricePolicy(str, Enum):
@@ -32,11 +31,6 @@ class PricePolicy(str, Enum):
 
 def _field(name, label, kind, **rules):
     return {"name": name, "label": label, "type": kind, **rules}
-
-
-def _remainder(data, *names):
-    skip = _EDGE_KEYS | set(names)
-    return {key: value for key, value in (data or {}).items() if key not in skip}
 
 
 def _usable_curve(curve):
@@ -83,13 +77,10 @@ class FinancialInstrument(ABC):
     def __init__(self, symbol="", currency="USD"):
         self.symbol = symbol
         self.currency = currency
-        self.extras = {}
 
     @classmethod
     def from_dict(cls, symbol, data):
-        inst = cls(symbol, (data or {}).get("currency", "USD"))
-        inst.extras = _remainder(data)
-        return inst
+        return cls(symbol, (data or {}).get("currency", "USD"))
 
     @classmethod
     def has_field(cls, name):
@@ -145,7 +136,6 @@ class FinancialInstrument(ABC):
             terms[self.underlying_field] = getattr(self, self.underlying_field, None)
         if self.has_field("settlement_currency"):
             terms["settlement_currency"] = self.currency
-        terms.update(self.extras)
         return terms
 
     def price(self, inputs):
@@ -222,7 +212,7 @@ class Bond(FinancialInstrument):
     @classmethod
     def from_dict(cls, symbol, data):
         data = dict(data or {})
-        inst = cls(
+        return cls(
             symbol,
             face_value=data["face_value"],
             coupon_rate=data["coupon_rate"],
@@ -231,11 +221,6 @@ class Bond(FinancialInstrument):
             discount_curve=data["discount_curve"],
             currency=data.get("settlement_currency") or data.get("currency", "USD"),
         )
-        inst.extras = _remainder(
-            data, "face_value", "coupon_rate", "maturity_years",
-            "payments_per_year", "discount_curve",
-        )
-        return inst
 
     @property
     def discount_curve(self):
@@ -307,7 +292,7 @@ class InterestRateSwap(FinancialInstrument):
     @classmethod
     def from_dict(cls, symbol, data):
         data = dict(data or {})
-        inst = cls(
+        return cls(
             symbol,
             direction=data["direction"],
             notional=data["notional"],
@@ -317,12 +302,6 @@ class InterestRateSwap(FinancialInstrument):
             discount_curve=data["discount_curve"],
             currency=data.get("settlement_currency") or data.get("currency", "USD"),
         )
-        inst.extras = _remainder(
-            data, "direction", "notional", "fixed_rate", "maturity_years",
-            "floating_rate_index_tenor", "discount_curve", "payments_per_year",
-            "pricing_approach",
-        )
-        return inst
 
     @property
     def discount_curve(self):
@@ -401,7 +380,7 @@ class EuropeanOption(FinancialInstrument):
         model = data.get("model", cls.model)
         if model not in OPTION_MODELS:
             raise ValueError(f"unsupported pricing model {model} for {cls.asset_class}")
-        inst = cls(
+        return cls(
             symbol,
             option_type=data["option_type"],
             strike=data["strike"],
@@ -413,11 +392,6 @@ class EuropeanOption(FinancialInstrument):
             volatility=data.get("volatility", DEFAULT_VOLATILITY),
             currency=data.get("currency", "USD"),
         )
-        inst.extras = _remainder(
-            data, "option_type", "strike", "maturity_years", "underlying_symbol",
-            "multiplier", "discount_curve", "volatility",
-        )
-        return inst
 
     @property
     def discount_curve(self):

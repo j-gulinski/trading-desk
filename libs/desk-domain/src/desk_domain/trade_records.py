@@ -6,7 +6,7 @@ from sqlalchemy import and_, func
 
 from desk_domain.models import Trade, Valuation
 
-from desk_domain.contract_data import trade_terms
+from desk_domain.contract_data import trade_instrument, trade_terms
 
 # Instrument terms and trade metadata are read from JSONB, so a JSON round trip changes
 # only the Decimal columns.
@@ -27,7 +27,7 @@ def active_trade_record(trade, book_name) -> dict:
         "trade_price": trade.trade_price,
         "currency": trade.trade_currency,
         "market_data_provider": trade.market_data_provider,
-        "metadata": trade_terms(trade),
+        "metadata": trade_terms(trade, trade_instrument(trade)),
     }
 
 
