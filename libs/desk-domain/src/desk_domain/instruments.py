@@ -357,7 +357,7 @@ class EuropeanOption(FinancialInstrument):
         _field("strike", "STRIKE", "number", gt=0, max=MAX_OPTION_STRIKE),
         MATURITY_FIELD,
         DISCOUNT_CURVE_FIELD,
-        _field("multiplier", "CONTRACT MULTIPLIER", "integer", ge=1, max=1_000_000, hidden=True),
+        _field("multiplier", "SHARES / CONTRACT", "integer", ge=1, max=1_000_000),
         _field("volatility", "VOLATILITY", "number", ge=0, max=10, hidden=True),
     )
 

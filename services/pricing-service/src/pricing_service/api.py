@@ -1,70 +1,20 @@
 import math
-from decimal import Decimal
 
 import bottle
 from bottle import request, response
 
+from pricing_service.preview import preview, resolve_instrument, revisions_match
 from pricing_service.state import state
 from pricing_service.config import settings
-from desk_domain.instruments import IRS_PAYMENTS_PER_YEAR, instrument_for
+from desk_domain.instruments import IRS_PAYMENTS_PER_YEAR
 from desk_runtime.config import market_defaults
 from pricing_service.valuation_publisher import hub
 from desk_pricing.curves import curve_position, discount_factor, par_rate, rate_at
-from desk_pricing.provenance import pricing_provenance
-from desk_runtime.db import session_scope
-from desk_domain.active_set import load_active_set
-from desk_domain.term_schemas import checked_contract
-from desk_domain.quotes import execution_price
-from desk_domain.trade_rules import validate_quantity, validate_side
-from desk_pricing.valuation import position_value
 from desk_runtime.http import json_error, json_response
 from desk_runtime.logging_config import get_logger
 
 log = get_logger(settings.runtime.service_name)
 app = bottle.Bottle()
-
-
-def _preview_revisions(instrument, inputs):
-    spot = inputs.get("spot") or {}
-
-    def spot_revision():
-        if not spot:
-            return None
-        return {
-            "provider": spot.get("provider"),
-            "symbol": spot.get("symbol"),
-            "provider_timestamp": spot.get("provider_timestamp"),
-            "received_at": spot.get("received_at"),
-        }
-
-    def curve_revision():
-        curve = inputs.get("curve") or {}
-        if not curve:
-            return None
-        return {
-            "curve_name": instrument.discount_curve,
-            "as_of_date": curve.get("as_of_date"),
-            "received_at": curve.get("received_at"),
-        }
-
-    return {"spot": spot_revision(), "discount_curve": curve_revision()}
-
-
-def _revisions_match(expected, actual):
-    if expected is None:
-        return True
-    if not isinstance(expected, dict):
-        return False
-    for role, wanted in expected.items():
-        if wanted is None:
-            continue
-        used = actual.get(role)
-        if not isinstance(wanted, dict) or not isinstance(used, dict):
-            return False
-        for field, value in wanted.items():
-            if value is not None and str(used.get(field)) != str(value):
-                return False
-    return True
 
 
 def _positive_number(name):
@@ -129,80 +79,29 @@ def price_preview():
     symbol = body.get("symbol")
     if symbol is not None and not isinstance(symbol, str):
         return json_error("symbol must be text", 400)
-    if body.get("terms") is not None:
-        try:
-            with session_scope() as session:
-                instrument = checked_contract(session, body.get("asset_class"), body["terms"], symbol)
-        except ValueError as error:
-            log.warning("price_preview_rejected", symbol=symbol,
-                        asset_class=body.get("asset_class"), reason=str(error))
-            return json_error(str(error), 400, symbol=symbol)
-    else:
-        symbol = (symbol or "").strip().upper()
-        entry = load_active_set(symbol).get(symbol)
-        if entry is None:
-            return json_error("instrument not found", 404, symbol=symbol)
-        instrument = instrument_for(entry.asset_class, symbol, {"currency": entry.currency})
-    raw_provider = body.get("market_data_provider")
-    if raw_provider is not None and not isinstance(raw_provider, str):
+    provider = body.get("market_data_provider")
+    if provider is not None and not isinstance(provider, str):
         return json_error("market_data_provider must be text", 400)
-    provider = (raw_provider or "").strip().upper() or None
+    provider = (provider or "").strip().upper() or market_defaults().default_quote_provider
     try:
-        side = validate_side(instrument, body["side"]) if body.get("side") is not None else None
-        if body.get("quantity") is not None:
-            quantity = validate_quantity(instrument, body["quantity"])
-        elif instrument.fixed_quantity is not None:
-            quantity = Decimal(instrument.fixed_quantity)
-        else:
-            quantity = None
-    except (TypeError, ValueError) as exc:
-        return json_error(str(exc), 400, symbol=symbol)
-    inputs = state.market_inputs(instrument, provider)
-    quote_provider = provider or market_defaults().default_quote_provider
-    priced = instrument.price(inputs)
-    if priced is None:
-        log.warning("price_preview_unavailable", symbol=symbol,
-                    asset_class=instrument.asset_class, provider=provider)
-        return json_error(
-            f"{quote_provider} has no current quote for {symbol}"
-            if not instrument.uses_curve()
-            else "the selected curve (or the underlying quote) is not available yet",
-            503,
-            symbol=symbol,
-        )
-    revisions = _preview_revisions(instrument, inputs)
-    if not _revisions_match(body.get("expected_market_revisions"), revisions):
-        return json_error(
-            "pricing market data is catching up; retry the preview", 409,
-            market_revisions=revisions,
-        )
-    price = priced["price"]
-    if side is not None and instrument.ticket_kind == "spot":
-        spot = inputs["spot"]
-        price = execution_price(spot.get("bid"), spot.get("ask"), spot.get("mid"), side)
-    needs_spot = instrument.needs_quote
-    provenance = pricing_provenance(
-        instrument.model, inputs.get("curve"), getattr(instrument, "maturity_years", None),
-    )
+        instrument = resolve_instrument(body, symbol)
+        if instrument is None:
+            return json_error("instrument not found", 404, symbol=symbol)
+        result = preview(instrument, state.market_inputs(instrument, provider), provider,
+                         body.get("side"), body.get("quantity"))
+    except ValueError as error:
+        log.warning("price_preview_rejected", symbol=symbol, reason=str(error))
+        return json_error(str(error), 400, symbol=symbol)
+    if result is None:
+        message = ("the selected curve or underlying quote is unavailable" if instrument.uses_curve()
+                   else f"{provider} has no current quote for {instrument.quote_symbol}")
+        return json_error(message, 503, symbol=symbol)
+    if not revisions_match(body.get("expected_market_revisions"), result["market_revisions"]):
+        return json_error("pricing market data is catching up; retry the preview", 409,
+                          market_revisions=result["market_revisions"])
     log.info("price_preview", symbol=symbol, asset_class=instrument.asset_class,
-             provider=provider, side=side, price=str(price))
-    return json_response({
-        "symbol": symbol,
-        "asset_class": instrument.asset_class,
-        "currency": instrument.currency,
-        "market_data_provider": quote_provider if needs_spot else None,
-        **priced,
-        "price": price,
-        "side": side,
-        "quantity": quantity,
-        "quoted_price": instrument.quoted_price(price),
-        "position_value": (
-            position_value(price, quantity, priced["multiplier"])
-            if quantity is not None else None
-        ),
-        "market_revisions": revisions,
-        **({"pricing_provenance": provenance} if provenance else {}),
-    })
+             provider=result["market_data_provider"], side=result["side"], price=str(result["price"]))
+    return json_response(result)
 
 
 @app.route("/valuations/<trade_id>")
