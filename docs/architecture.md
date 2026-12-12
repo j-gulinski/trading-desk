@@ -34,7 +34,10 @@ sequenceDiagram
 
 Arrows show data direction over already open streams. React also listens to Market Data.
 Pricing routes quotes by **provider and symbol**, curves by name. Each position retains
-its original source. Switching a ticket's source changes future requests only.
+its original source. Switching a ticket's source changes future requests only. A single
+[reverse index](../services/pricing-service/src/pricing_service/state.py) maps each input
+to affected trade IDs. A Black–Scholes option appears under both its underlying and its
+discount curve. An intrinsic option only depends on the underlying.
 
 Spot publication can precede the background database write. A burst can coalesce and a
 crash can lose unwritten ticks. Curves are stored before publication. A [preview](../services/pricing-service/src/pricing_service/preview.py)
@@ -63,9 +66,18 @@ and persisted inputs. It can decide without a synchronous call to Pricing or Boo
 The API validates request shape. The worker rechecks eligibility, age and price tolerance.
 A business rejection records a reason with no position change.
 
+On shutdown, [the order queue](../services/trade-action-service/src/trade_action_service/order_queue.py)
+stops accepting requests. Python's `Queue.shutdown()` wakes an idle worker and lets it
+process queued orders within the drain budget (10 seconds by default). At the deadline
+the worker reports unprocessed keys in the logs. An in-flight database call can still
+outlast that budget. A full SSE queue can be discarded immediately because its reader
+can reconnect and recover the latest state.
+
 The [event log](../libs/desk-runtime/src/desk_runtime/event_log.py) also carries book renames
 from Books. A transaction lock orders appends across writers. The relay publishes committed
-rows in ID order. A lost response can be reconciled by request key. See [retry semantics](api.md#submit-and-reconcile-an-order).
+rows in ID order. An order commit wakes it via `threading.Event`. A periodic scan picks
+up book changes from the other process. A lost response can be reconciled by request key.
+See [retry semantics](api.md#submit-and-reconcile-an-order).
 
 ## 3. Final values and history
 
@@ -89,6 +101,12 @@ lock and commits the valuation and completion marker together. Blotter prefers i
 for active trades and falls back to stored rows. Closed positions use stored results.
 The browser gives a final valuation priority over older live messages.
 
+Blotter reads books, active trades, final totals and any FX fixings in
+[one database snapshot](../services/blotter-service/src/blotter_service/repository.py).
+A concurrent close cannot count in both groups. The same rule keeps the trade page and
+book counts consistent in one overview response. Streamed prices can still lag the ledger.
+A matching trade and book are required before using a live value.
+
 ## Recovery by stream
 
 | If a connection drops | Consumer action | What survives |
@@ -99,6 +117,23 @@ The browser gives a final valuation priority over older live messages.
 
 Only the trade stream supports replay. [HTTP and SSE contracts](api.md) list event names,
 reconnect parameters and status codes.
+
+## Design decisions in Python
+
+| Constraint | Implementation | Consequence |
+|---|---|---|
+| Different products share one pricing path | [FinancialInstrument](../libs/desk-domain/src/desk_domain/instruments.py) defines an abstract pricing operation. The [option model table](../libs/desk-domain/src/desk_domain/pricing.py) selects a function. | A contract holds its terms once. Changing the option formula requires no new product class. |
+| A trade may move during pricing | [TradeRecord](../libs/desk-domain/src/desk_domain/trade_records.py) detaches values from the ORM or event. A move or rename replaces the frozen record. | Computation runs outside the lock. Pricing accepts the result only if the original object is still current, even after a move back to the same book. |
+| Live and final results must agree on units | [ValuationRecord.create](../libs/desk-domain/src/desk_domain/valuation_records.py) applies quantity, side and multiplier once. Slotted records hold a typed timestamp and amounts. | A close changes the price input and assigns the result to realized P&L. Serialization stays at the boundary. |
+| Reads span several queries | [snapshot_session](../libs/desk-runtime/src/desk_runtime/db.py) uses a transaction context manager with PostgreSQL repeatable read. | Pricing recovers the event offset and matching ledger together. A failed recovery rolls back and the consumer retries. |
+| Slow clients must not stall publishers | [EventHub.subscribe](../libs/desk-runtime/src/desk_runtime/streams.py) is a generator with one bounded queue per reader. | Registration precedes replay. Closing the generator removes the reader in `finally`. Overflow forces a reconnect. |
+
+[Market settings](../libs/desk-runtime/src/desk_runtime/config.py) use `@cache` because they
+stay fixed for the process lifetime. A change to the benchmark requires restarting the
+consumers. [Quote adapters](../services/market-data-service/src/market_data_service/symbol_quote_feed.py)
+share the budget and publication path. Finnhub polls one symbol at a time. Twelve Data
+batches symbols. Binding each request with `functools.partial` keeps the selected entries
+with that call when the polling loop advances.
 
 ## Pricing conventions
 
@@ -111,11 +146,22 @@ curve. Intrinsic value omits both.
 
 Position value = unit mark × quantity × multiplier. P&L = (mark − entry) × signed quantity ×
 multiplier. Closing replaces the mark with the exit price. Curve rates arrive as percentages
-and models interpolate decimal zero rates with flat ends.
+and models locate adjacent sorted tenors with `bisect_left` and interpolate decimal zero rates
+with flat ends. [One payment schedule](../libs/desk-pricing/src/desk_pricing/curves.py)
+provides the discounted coupon weights (annuity) and the final discount factor DF, including
+a short last period. A bond pays both coupons and principal. A swap exchanges the fixed leg
+against a floating leg worth `notional × (1 − DF)`. This simplification assumes the same
+curve for projection and discounting. At the par rate `(1 − DF) / annuity` the legs balance.
 
 [Book risk](../services/pricing-service/src/pricing_service/book_risk.py) uses live benchmark
-ticks and changes in USD P&L scaled by configured capital. Missing FX conversion resets the
-affected book and portfolio windows. Reporting currency affects presentation.
+ticks and changes in USD P&L scaled by configured capital. A fixed-length `deque` keeps
+only the most recent return pairs. A later receipt of the same
+provider timestamp adds no return. A new, unexpired observation at the same price adds
+a zero benchmark return. Beta is covariance divided by benchmark variance. Alpha is mean
+book return minus beta times mean benchmark return. Missing FX conversion resets the
+affected book and portfolio windows. Each benchmark observation replaces the complete risk
+snapshot, dropping books with neither active marks nor realized amounts. Reporting currency
+affects presentation.
 
 ## Provider inputs
 
@@ -132,13 +178,6 @@ A provider error or exhausted budget can delay an update. A position keeps its o
 | ECB | CSV `/data/EXR/D.<currencies>.EUR.SP00.A` for EUR fixings, `/data/YC/B.U2.EUR.4F.<dataset>.SV_C_YM.<tenors>` for EUR curves |
 | FRED | JSON `/series/observations` for [DGS1MO through DGS30](../services/market-data-service/src/market_data_service/providers/fred/curves.py) mapped to Treasury tenors |
 | EIOPA | Published risk-free term structure files for discount curves |
-
-Curve points store percentages. Models interpolate decimal zero rates with flat ends. This is a
-simplified curve model. A bond discounts coupons and principal, with the displayed quote per 100
-of face. A swap discounts fixed and projected floating legs and takes their directional difference.
-European options support Black–Scholes and intrinsic value. Position value scales the
-unit mark by quantity and multiplier. P&L scales the change from entry by signed quantity and
-multiplier. Closing substitutes the execution price for the live mark and realizes the result.
 
 ## WSGI and ASGI
 

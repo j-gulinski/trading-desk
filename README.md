@@ -42,9 +42,8 @@ shows which paths run in memory, which wait for a commit and how each stream rec
 
 [Market inputs](docs/architecture.md#1-market-inputs-and-valuation) · [Order decisions](docs/architecture.md#2-commands-and-committed-outcomes) · [Final values](docs/architecture.md#3-final-values-and-history) · [Recovery](docs/architecture.md#recovery-by-stream)
 
-To explore without keys, check **System Overview** and the available curves in **Market Data**.
-Create a bond book in **Books** and use **New trade** once a compatible curve is available.
-Inspect order status in **Trade Actions** and the position, history and audit in **Trades & PnL**.
+For a first run without keys, follow [one position through the desk](docs/development.md#first-run).
+The walkthrough shows where to find the accepted command, its outcome and the final valuation.
 
 `docker compose down` stops the stack and keeps the database. The unauthenticated gateway
 binds to loopback. Use a separate Compose project and volume for experiments.
@@ -65,8 +64,8 @@ binds to loopback. Use a separate Compose project and volume for experiments.
 
 - [Pricing conventions](docs/architecture.md#pricing-conventions) · [Database diagram](docs/data-model.md)
 - [WSGI and ASGI measurements and server choice](docs/architecture.md#wsgi-and-asgi)
-- [Provider inputs](docs/architecture.md#provider-inputs) · [HTTP and event contracts](docs/api.md) · [Development and troubleshooting](docs/development.md)
+- [Provider inputs](docs/architecture.md#provider-inputs) · [HTTP and event contracts](docs/api.md)
+- [Python design decisions](docs/architecture.md#design-decisions-in-python) · [Development, checks and troubleshooting](docs/development.md)
 
-React receives updates over server-sent events.
 The [indicator package](services/strategy-service/src/strategy_service/indicators) has tests
 and no running service. There is no automated execution.

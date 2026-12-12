@@ -60,11 +60,21 @@ stale price. The price tolerance still applies and missing inputs block executio
 |---|---|
 | `/market-data` | GET `/providers`, `/symbols/search?q=…`, `/snapshot`, `/curves`, `/curves/<provider>`, `/curves/<provider>/<name>/<date>` |
 | `/market-data` | GET or POST `/watchlist`, DELETE `/watchlist/<symbol>?provider=…`, POST `/refresh?symbol=EURUSD&provider=TWELVE_DATA`. Refresh requires a symbol. |
-| `/pricing` | GET `/valuations` and `/valuations/<trade_id>` for current active valuations only. A retired ID returns 404. GET `/book-risk` and `/curves/<name>/at?maturity_years=5`. |
+| `/pricing` | GET `/valuations` and `/valuations/<trade_id>` for current active valuations only. A retired ID returns 404. GET `/book-risk` and `/curves/<name>/at?maturity_years=5`. Curve previews use ticket limits (up to 50 years, optional `payments_per_year` from 1 to 12 or `index_tenor` of 3M or 6M). |
 | `/books` | GET or POST `/books`, GET, PUT or DELETE `/books/<book_id>`. Supply `name` and `expected_asset_class` on creation. Deactivation requires an empty active book. |
 | `/blotter` | GET `/books/summary?currency=PLN` for converted P&L, `/trades` for a page or `/trades/overview` for a page plus global book counts. |
 | `/blotter` | GET `/trades/<trade_id>` with its latest valuation, `/trades/<trade_id>/valuations` and `/trades/<trade_id>/audit-logs` for up to 100 recent records each. |
 | `/monitoring` | GET `/status`, `/audits?correlation_id=…`, `/logs?service=…` |
+
+On a trade valuation, `fair_value` is the full position value and `quoted_price` follows
+the instrument's display convention. Pricing also publishes the full amount as `market_value`.
+Blotter exposes `latest_valuation.fair_value`. After a close, wait for `valuation_payload.final`
+and read `realized_pnl` for the gain or loss. The price used to calculate P&L is in
+`valuation_payload.current_price` or `valuation_payload.close_price`.
+
+The gateway returns the original quote or valuation status and its `stale_at` deadline.
+Check both before displaying a live price. A quiet stream can pass the deadline without
+another event. A position with missing marks remains `PENDING` and reports `unvalued`.
 
 Both trade lists take `status=ACTIVE` or `CLOSED`, `book_id`, `asset_class`, `symbol`,
 `limit` (1–500, default 100), `offset` and exact `client_request_id`. This last key identifies

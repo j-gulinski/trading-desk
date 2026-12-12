@@ -1,3 +1,17 @@
+-r requirements.txt
+
+# Use the checkout directly so changes are visible without reinstalling.
+-e libs/desk-domain
+-e libs/desk-pricing
+-e libs/desk-runtime
+-e services/blotter-service
+-e services/books-service
+-e services/market-data-service
+-e services/monitoring-service
+-e services/pricing-service
+-e services/strategy-service
+-e services/trade-action-service
+
 # Local test dependencies; numpy and pandas are test oracles only and never enter a service image.
 hypothesis==6.170.32
 iniconfig==2.3.1
@@ -8,4 +22,5 @@ pluggy==1.7.0
 Pygments==2.21.0
 pytest==9.2.0
 python-dateutil==4.0.0
+ruff==0.17.7
 sortedcontainers==2.4.0

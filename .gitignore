@@ -1,6 +1,8 @@
 .env
 .venv/
 scripts/*
+.ruff_cache/
+.pytest_cache/
 __pycache__/
 *.egg-info/
 *.py[cod]
@@ -36,5 +38,4 @@ dist-ssr
 *.sln
 *.sw?
 
-# Local development chart (tests/devchart/README.md)
 tests/devchart/
