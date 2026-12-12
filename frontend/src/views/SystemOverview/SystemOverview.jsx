@@ -24,7 +24,7 @@ import StatusPill from '../../components/status/StatusPill.jsx'
 import LogLineList from '../../components/logs/LogLineList.jsx'
 import ProviderOpsPanel from '../../components/status/ProviderOpsPanel.jsx'
 import StoryPanel from '../../components/logs/StoryPanel.jsx'
-import { ERROR_WINDOW_MS } from '../../config/monitoring.js'
+import { ERROR_WINDOW_MS, MONITORING_POLL_INTERVAL_MS } from '../../config/monitoring.js'
 import { RECENT_ERRORS_LIMIT, WARN_LEVELS } from '../../config/logs.js'
 import { streamStatusLevel } from '../../config/stream.js'
 
@@ -34,8 +34,9 @@ export default function SystemOverview() {
   const [story, setStory] = useState(null)
   const marketFeed = useMarketFeedContext()
   const valuationFeed = useValuationFeedContext()
-  const { data, error, loading, lastPolled, lastUpdated } = usePolling(
+  const { data, error, loading, lastPolled } = usePolling(
     ({ signal }) => apiGet(endpoints.monitoring.status, { signal }),
+    { intervalMs: MONITORING_POLL_INTERVAL_MS },
   )
 
   const { now, elapsedMs: pollAgeMs } = useElapsedTime(lastPolled)
@@ -48,6 +49,7 @@ export default function SystemOverview() {
       }),
       { signal },
     ),
+    { intervalMs: MONITORING_POLL_INTERVAL_MS },
   )
   const auditEvents = activeAuditAlerts(normalizeAuditEvents(audits.data))
 
@@ -56,6 +58,7 @@ export default function SystemOverview() {
       endpoints.monitoring.logs({ level: WARN_LEVELS, limit: RECENT_ERRORS_LIMIT }),
       { signal },
     ),
+    { intervalMs: MONITORING_POLL_INTERVAL_MS },
   )
   const recentLogLines = normalizeLogLines(logsFeed.data?.lines)
     .filter((line) => line.atMs != null && line.atMs >= now - ERROR_WINDOW_MS)
@@ -63,7 +66,6 @@ export default function SystemOverview() {
 
   const services = normalizeServiceStatus(data, {
     now,
-    monitoringCheckedAtMs: lastUpdated,
     monitoringUnavailable: error != null,
   })
   const summary = summarize(services)
@@ -151,8 +153,8 @@ export default function SystemOverview() {
             />
             <StatCard
               label="VALUATIONS"
-              value={valuationSummary.total}
-              sub={`${valuationSummary.open} open · ${valuationSummary.closed} closed`}
+              value={valuationSummary.open}
+              sub="open positions valued"
             />
             <StatCard
               label="FRESHNESS"

@@ -1,4 +1,14 @@
-export const BLOTTER_POLL_INTERVAL_MS = 5000
+export const BLOTTER_POLL_INTERVAL_MS = 60000
+
+export const TRADE_REFETCH_MIN_MS = 2000
+
+export const TRADE_STREAM_EVENTS = [
+  'trade_opened',
+  'trade_closed',
+  'trades_reassigned',
+  'trade_action_rejected',
+  'book_updated',
+]
 
 export const TRADE_PAGE_SIZE = 50
 

@@ -1,3 +1,4 @@
+import { formatAmount } from '../../domain/formatting.js'
 import StatusPill from '../status/StatusPill.jsx'
 
 export default function ServiceCard({ service }) {
@@ -6,11 +7,11 @@ export default function ServiceCard({ service }) {
       <span className="service-card__name">{service.label}</span>
       <StatusPill level={service.level} compact />
       <div className="service-card__latency">
-        <span className="service-card__latency-label">Latency</span>
+        <span className="service-card__latency-label">p95</span>
         <span className="service-card__latency-value">
-          {service.latencyMs != null ? (
+          {service.p95Ms != null ? (
             <>
-              {service.latencyMs}
+              {formatAmount(service.p95Ms, 1)}
               <span className="unit">ms</span>
             </>
           ) : (

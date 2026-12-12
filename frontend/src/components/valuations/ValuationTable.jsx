@@ -11,8 +11,8 @@ function rowClassName(row) {
 }
 
 const TONE_SOURCE = {
-  unrealized: (valuation) => (valuation.closed ? null : valuation.unrealizedPnl),
-  return: (valuation) => (valuation.closed ? null : valuation.returnPercent),
+  unrealized: (valuation) => valuation.unrealizedPnl,
+  return: (valuation) => valuation.returnPercent,
 }
 
 function cellClassName(column, row) {

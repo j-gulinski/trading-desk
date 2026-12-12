@@ -9,15 +9,16 @@ import { TRADE_QUANTITY_BOUNDS } from '../config/tradeActions.js'
 import { curveTitle } from './curves.js'
 import {
   directionOf,
+  formatAge,
   formatAmount,
   formatClockTime,
   formatDateTime,
   formatLongDate,
   formatNumber,
+  formatRate,
   formatSignedAmount,
   formatUnitPrice,
 } from './formatting.js'
-import { formatAge } from './marketFormat.js'
 import { irsDirectionLabel } from './trades.js'
 
 export function hasTermField(schema, name) {
@@ -59,17 +60,17 @@ export function submitActionOf({ side, valid }) {
   return 'Submit trade'
 }
 
-function bondPricePer100(price, faceValue) {
-  return Number.isFinite(price) && Number.isFinite(faceValue) && faceValue > 0
-    ? price / faceValue * 100
-    : null
+function parPositionOf(quotedPrice) {
+  if (quotedPrice == null) return null
+  if (quotedPrice > 100.005) return 'above par'
+  if (quotedPrice < 99.995) return 'below par'
+  return 'near par'
 }
 
-function parPositionOf(per100) {
-  if (per100 == null) return null
-  if (per100 > 100.005) return 'above par'
-  if (per100 < 99.995) return 'below par'
-  return 'near par'
+function positionTotal(preview, currency) {
+  return preview?.positionValue != null
+    ? `${formatAmount(preview.positionValue)} ${currency ?? ''}`.trim()
+    : null
 }
 
 function quotePill(quote) {
@@ -108,8 +109,8 @@ function modelTime(preview) {
   return preview?.atMs != null ? { label: 'Model time', value: formatDateTime(preview.atMs) } : null
 }
 
-function spotValue({ assetClass, side, quantity, quote, unitLabel, quantityUnit, now }) {
-  const price = quote?.price ?? null
+function spotValue({ assetClass, side, quote, preview, unitLabel, quantityUnit, now }) {
+  const price = preview?.price ?? null
   const currency = quote?.currency ?? ''
   return {
     label: `${side === 'SELL' ? 'SELL' : 'BUY'} AT`,
@@ -118,13 +119,11 @@ function spotValue({ assetClass, side, quantity, quote, unitLabel, quantityUnit,
     unit: price != null ? unitLabel ?? currency : null,
     tone: null,
     pill: quotePill(quote),
-    total: price != null && Number.isFinite(quantity)
-      ? `${formatAmount(price * quantity)} ${currency}`.trim()
+    total: positionTotal(preview, currency),
+    totalNote: preview?.positionValue != null
+      ? `for ${formatNumber(preview.quantity)} ${quantityUnit ?? ''}`.trim()
       : null,
-    totalNote: Number.isFinite(quantity)
-      ? `for ${formatNumber(quantity)} ${quantityUnit ?? ''}`.trim()
-      : null,
-    assumptions: price == null ? [] : [
+    assumptions: price == null || quote == null ? [] : [
       { label: 'Source', value: quoteSourceText(quote, now) },
       quote.bid != null && quote.ask != null
         ? {
@@ -136,7 +135,12 @@ function spotValue({ assetClass, side, quantity, quote, unitLabel, quantityUnit,
   }
 }
 
-function premiumValue({ terms, quantity, preview, quote, curve, currency, volatility, now, model }) {
+function contractsNote(preview) {
+  if (preview?.positionValue == null) return null
+  return `for ${formatNumber(preview.quantity)} ${preview.quantity === 1 ? 'contract' : 'contracts'}`
+}
+
+function premiumValue({ terms, preview, quote, curve, currency, volatility, now, model }) {
   const price = preview?.price ?? null
   const intrinsic = (model ?? terms.model) === 'INTRINSIC'
   if (intrinsic) {
@@ -147,12 +151,8 @@ function premiumValue({ terms, quantity, preview, quote, curve, currency, volati
       unit: price != null ? currency : null,
       tone: null,
       pill: quotePill(quote),
-      total: price != null && Number.isFinite(quantity)
-        ? `${formatAmount(price * quantity)} ${currency ?? ''}`.trim()
-        : null,
-      totalNote: Number.isFinite(quantity)
-        ? `for ${formatNumber(quantity)} ${quantity === 1 ? 'contract' : 'contracts'}`
-        : null,
+      total: positionTotal(preview, currency),
+      totalNote: contractsNote(preview),
       assumptions: [
         quote?.price != null
           ? {
@@ -172,12 +172,8 @@ function premiumValue({ terms, quantity, preview, quote, curve, currency, volati
     unit: price != null ? currency : null,
     tone: null,
     pill: quotePill(quote),
-    total: price != null && Number.isFinite(quantity)
-      ? `${formatAmount(price * quantity)} ${currency ?? ''}`.trim()
-      : null,
-    totalNote: Number.isFinite(quantity)
-      ? `for ${formatNumber(quantity)} ${quantity === 1 ? 'contract' : 'contracts'}`
-      : null,
+    total: positionTotal(preview, currency),
+    totalNote: contractsNote(preview),
     assumptions: [
       { label: 'Volatility', value: `${volatilityText} · fixed model input` },
       quote?.price != null
@@ -212,7 +208,7 @@ function swapValue({ terms, preview, curve, currency }) {
           }
         : null,
       preview != null && Number.isFinite(preview.parRate)
-        ? { label: 'Fair fixed rate', value: `${preview.parRate.toFixed(4)}%` }
+        ? { label: 'Fair fixed rate', value: `${formatRate(preview.parRate)}%` }
         : null,
       preview != null && Number.isFinite(preview.fixedLegValue)
         ? { label: 'Fixed leg', value: `${formatAmount(preview.fixedLegValue)} ${currency ?? ''}` }
@@ -227,19 +223,17 @@ function swapValue({ terms, preview, curve, currency }) {
 }
 
 function bondValue({ terms, preview, curve, currency }) {
-  const price = preview?.price ?? null
-  const face = Number(terms.face_value)
-  const per100 = bondPricePer100(price, face)
+  const quoted = preview?.quotedPrice ?? null
   return {
     label: 'PRICE / 100 FACE',
     hint: 'Price normalized to 100 face from the present value of coupons and principal. Higher discount rates reduce it; lower rates raise it.',
-    value: per100 != null ? formatAmount(per100, 2) : null,
-    unit: per100 != null ? `${currency ?? ''} / 100 face`.trim() : null,
+    value: quoted != null ? formatAmount(quoted, 2) : null,
+    unit: quoted != null ? `${currency ?? ''} / 100 face`.trim() : null,
     tone: null,
     pill: curvePill(curve),
-    total: price != null ? `${formatAmount(price)} ${currency ?? ''}`.trim() : null,
-    totalNote: price != null
-      ? `for ${formatNumber(face)} face · ${parPositionOf(per100)}`
+    total: positionTotal(preview, currency),
+    totalNote: preview?.positionValue != null
+      ? `for ${formatNumber(Number(terms.face_value))} face · ${parPositionOf(quoted)}`
       : null,
     assumptions: [
       curve ? { label: 'Discount curve', value: curveText(curve) } : null,
@@ -292,6 +286,22 @@ export function ackSummaryOf({ schema, side, quantity, symbol, terms, currency }
   return `${side} ${formatNumber(quantity)} × ${symbol}`
 }
 
+export function quantityErrorOf(schema, quantity) {
+  if (schema?.fixed_quantity != null) return null
+  const whole = schema?.whole_quantity === true
+  if (
+    !Number.isFinite(quantity) ||
+    (whole && !Number.isSafeInteger(quantity)) ||
+    quantity < TRADE_QUANTITY_BOUNDS.min ||
+    quantity > TRADE_QUANTITY_BOUNDS.max
+  ) {
+    return `${whole ? 'Quantity must be a whole number' : 'Amount must be'} between ${formatNumber(
+      TRADE_QUANTITY_BOUNDS.min,
+    )} and ${formatNumber(TRADE_QUANTITY_BOUNDS.max)}.`
+  }
+  return null
+}
+
 export function ticketErrorsOf({
   bookId,
   schema,
@@ -331,21 +341,12 @@ export function ticketErrorsOf({
       errors.provider = `${providerLabel(quote.provider)} cannot ${modelPriced ? 'price this contract' : 'fill this trade'} right now.`
     }
   }
-  if (schema.fixed_quantity == null) {
-    const whole = schema.whole_quantity === true
-    if (
-      !Number.isFinite(quantity) ||
-      (whole && !Number.isSafeInteger(quantity)) ||
-      quantity < TRADE_QUANTITY_BOUNDS.min ||
-      quantity > TRADE_QUANTITY_BOUNDS.max
-    ) {
-      errors.quantity = `${whole ? 'Quantity must be a whole number' : 'Amount must be'} between ${formatNumber(
-        TRADE_QUANTITY_BOUNDS.min,
-      )} and ${formatNumber(TRADE_QUANTITY_BOUNDS.max)}.`
-    }
-  }
-  if (modelPriced && previewPrice == null) {
-    errors.preview = previewError ?? 'Waiting for the current model value.'
+  const quantityError = quantityErrorOf(schema, quantity)
+  if (quantityError) errors.quantity = quantityError
+  if (previewPrice == null) {
+    errors.preview = previewError ?? (
+      modelPriced ? 'Waiting for the current model value.' : 'Waiting for the execution price.'
+    )
   }
   return errors
 }

@@ -11,7 +11,7 @@ import { useCurveHint } from '../../hooks/useCurveHint.js'
 import {
   CURVE_ROLE_HINTS,
 } from '../../config/marketData.js'
-import { formatLongDate } from '../../domain/formatting.js'
+import { formatLongDate, formatRate } from '../../domain/formatting.js'
 
 const CURVE_FIELDS = ['discount_curve']
 
@@ -39,15 +39,15 @@ function CurveMarketContext({ curve, hint, suggestCoupon, onChange }) {
     <div className="panel-form__curve-market" role="note">
       <div className="panel-form__curve-market-line">
         <span>
-          {hint.maturity_years}Y {hint.zero_rate_percent.toFixed(4)}% · DF {hint.discount_factor.toFixed(4)}
+          {hint.maturity_years}Y {formatRate(hint.zero_rate_percent)}% · DF {hint.discount_factor.toFixed(4)}
         </span>
         {parCoupon != null && (
           <button
             type="button"
             className="panel-form__inline-action"
-            onClick={() => onChange('coupon_rate', parCoupon.toFixed(4))}
+            onClick={() => onChange('coupon_rate', formatRate(parCoupon))}
           >
-            Use par {parCoupon.toFixed(4)}%
+            Use par {formatRate(parCoupon)}%
           </button>
         )}
       </div>
@@ -58,7 +58,7 @@ function CurveMarketContext({ curve, hint, suggestCoupon, onChange }) {
             <div key={`${curve.name}:${point.label}`}>
               <dt>{point.label}</dt>
               <dd>
-                {point.rate.toFixed(4)}%
+                {formatRate(point.rate)}%
                 {point.derived ? ' · derived' : ''}
               </dd>
             </div>
@@ -260,11 +260,11 @@ function Field({
           <button
             type="button"
             className="panel-form__inline-action"
-            aria-label={`Use fair fixed rate ${fairRate.toFixed(4)}%`}
+            aria-label={`Use fair fixed rate ${formatRate(fairRate)}%`}
             title="Use the curve-implied fair fixed rate"
-            onClick={() => onChange('fixed_rate', fairRate.toFixed(4))}
+            onClick={() => onChange('fixed_rate', formatRate(fairRate))}
           >
-            Use fair {fairRate.toFixed(4)}%
+            Use fair {formatRate(fairRate)}%
           </button>
         </div>
       )}

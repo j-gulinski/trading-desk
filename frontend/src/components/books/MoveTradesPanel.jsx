@@ -1,15 +1,17 @@
 import { useState } from 'react'
 import SidePanel from '../panel/SidePanel.jsx'
-import { apiPost } from '../../services/apiClient.js'
-import { endpoints } from '../../services/endpoints.js'
-import { buildReassignIntent } from '../../domain/tradeActions.js'
-import { describeApiError } from '../../domain/apiErrors.js'
+import { useTradeOrder } from '../../hooks/useTradeOrder.js'
+import {
+  buildReassignIntent,
+  newReassignRequestId,
+  orderNoteOf,
+} from '../../domain/tradeActions.js'
 import { formatNumber } from '../../domain/formatting.js'
 
-export default function MoveTradesPanel({ book, targets, onAccepted, onClose }) {
+export default function MoveTradesPanel({ book, targets, onMoved, onClose }) {
   const [targetId, setTargetId] = useState(() => (targets.length === 1 ? targets[0].id : ''))
   const [error, setError] = useState(null)
-  const [pending, setPending] = useState(false)
+  const order = useTradeOrder(newReassignRequestId)
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -18,25 +20,22 @@ export default function MoveTradesPanel({ book, targets, onAccepted, onClose }) 
       return
     }
 
-    setPending(true)
     setError(null)
-    try {
-      const result = await apiPost(endpoints.tradeAction.submit, buildReassignIntent(book.id, targetId))
-      onAccepted(
-        `Moved ${formatNumber(result.moved)} open ${
-          result.moved === 1 ? 'position' : 'positions'
-        } to ${result.target_book}.`,
-      )
-      onClose()
-    } catch (err) {
-      setError(
-        describeApiError(err, {
-          service: 'Trade-action service',
-          outcome: 'nothing was moved.',
-        }),
-      )
-      setPending(false)
+    const outcome = await order.send(buildReassignIntent({
+      clientRequestId: order.requestId,
+      sourceBookId: book.id,
+      targetBookId: targetId,
+    }))
+    if (outcome == null) return
+    if (outcome.status !== 'EXECUTED') {
+      setError(orderNoteOf(outcome))
+      return
     }
+    const { moved, target_book: targetBook } = outcome.result ?? {}
+    onMoved(
+      `Moved ${formatNumber(moved)} open ${moved === 1 ? 'position' : 'positions'} to ${targetBook}.`,
+    )
+    onClose()
   }
 
   return (
@@ -67,6 +66,7 @@ export default function MoveTradesPanel({ book, targets, onAccepted, onClose }) 
               id="move-trades-target"
               className="panel-form__select"
               value={targetId}
+              disabled={order.held != null}
               onChange={(event) => {
                 setTargetId(event.target.value)
                 setError(null)
@@ -87,8 +87,10 @@ export default function MoveTradesPanel({ book, targets, onAccepted, onClose }) 
             </div>
           )}
 
-          <button type="submit" className="panel-form__submit" disabled={pending}>
-            {pending ? 'Moving…' : 'Move positions'}
+          <button type="submit" className="panel-form__submit" disabled={order.phase != null}>
+            {order.phase === 'SENDING'
+              ? 'Moving…'
+              : order.phase === 'ACCEPTED' ? orderNoteOf({ status: order.phase }) : 'Move positions'}
           </button>
         </form>
       )}

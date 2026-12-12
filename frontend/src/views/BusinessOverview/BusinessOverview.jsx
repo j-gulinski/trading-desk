@@ -1,8 +1,10 @@
 import { useValuationFeedContext } from '../../providers/feedContext.js'
 import { useElapsedTime } from '../../hooks/useElapsedTime.js'
-import { useBooksSummary } from '../../hooks/useBooksSummary.js'
+import { usePortfolioReport } from '../../hooks/usePortfolioReport.js'
+import { VALUATION_LOAD_ERROR_MESSAGE } from '../../config/valuations.js'
 import {
   bookRisksOf,
+  pnlToneOf,
   summarizeValuations,
   valuationRowsOf,
 } from '../../domain/valuations.js'
@@ -19,11 +21,6 @@ import Panel from '../../components/Panel.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
 import LoadingSkeleton from '../../components/LoadingSkeleton.jsx'
 
-function toneOf(value) {
-  if (value == null) return 'default'
-  return value >= 0 ? 'pos' : 'neg'
-}
-
 function BookPnlRow({ book }) {
   const value = book.reported?.values.unrealized ?? null
   return (
@@ -39,32 +36,27 @@ function BookPnlRow({ book }) {
 export default function BusinessOverview() {
   const { valuations, bookRisk, status, seedStatus } = useValuationFeedContext()
   const { now } = useElapsedTime()
-  const booksSummary = useBooksSummary()
 
   const rows = valuationRowsOf(Object.values(valuations), now)
 
   const summary = summarizeValuations(rows)
-  const { portfolio } = booksSummary
-  const actualOpen = booksSummary.data == null ? summary.open : portfolio.activeTrades
+  const { booksSummary, portfolio, headline, currency, activeTrades: actualOpen, withReported } =
+    usePortfolioReport(summary.open)
   const actualBooks = booksSummary.data == null ? summary.books : portfolio.bookCount
   const unvaluedOpen = Math.max(0, actualOpen - summary.open)
-  const reportedByBook = new Map(booksSummary.books.map((book) => [book.id, book.reported]))
 
-  const books = bookRisksOf(rows, bookRisk)
-    .map((book) => ({ ...book, reported: reportedByBook.get(book.id) ?? null }))
+  const books = withReported(bookRisksOf(rows, bookRisk))
     .sort((left, right) => (
       Math.abs(right.reported?.values.unrealized ?? 0) -
       Math.abs(left.reported?.values.unrealized ?? 0)
     ))
-  const headline = portfolio.reported
-  const currency = headline.currency
   const fresh = summary.live + summary.marketClosed
   const livePercent = actualOpen > 0 ? (fresh / actualOpen) * 100 : 0
   const initialLoading = seedStatus === 'loading' || status === 'CONNECTING'
 
   const emptyMessage =
     seedStatus === 'error'
-      ? 'Could not load current valuations — retrying on reconnect.'
+      ? VALUATION_LOAD_ERROR_MESSAGE
       : status === 'RECONNECTING'
         ? 'Valuation stream unavailable — retrying.'
         : 'No trades are being valued yet.'
@@ -89,7 +81,7 @@ export default function BusinessOverview() {
           label={`UNREALIZED PNL · ALL BOOKS · ${currency}`}
           value={formatSignedAmount(headline.values.unrealized)}
           sub={`${summary.open} valued of ${actualOpen} open · ${summary.books} books`}
-          tone={toneOf(headline.values.unrealized)}
+          tone={pnlToneOf(headline.values.unrealized)}
           title={headline.title}
         />
         {portfolio.closedTrades > 0 && (
@@ -97,7 +89,7 @@ export default function BusinessOverview() {
             label={`REALIZED PNL · ALL BOOKS · ${currency}`}
             value={formatSignedAmount(headline.values.realized)}
             sub={`${portfolio.closedTrades} closed positions`}
-            tone={toneOf(headline.values.realized)}
+            tone={pnlToneOf(headline.values.realized)}
             title={headline.title}
           />
         )}
@@ -105,7 +97,7 @@ export default function BusinessOverview() {
           label={`TOTAL PNL · ALL BOOKS · ${currency}`}
           value={formatSignedAmount(headline.values.total)}
           sub="realized + unrealized"
-          tone={toneOf(headline.values.total)}
+          tone={pnlToneOf(headline.values.total)}
           title={headline.title}
         />
         <StatCard

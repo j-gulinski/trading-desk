@@ -55,6 +55,9 @@ export const endpoints = {
   },
   tradeAction: {
     submit: '/api/trade-action/trade-actions',
+    order: (clientRequestId) =>
+      `/api/trade-action/trade-actions/${encodeURIComponent(clientRequestId)}`,
+    stream: '/api/trade-action/trade-stream',
     termSchemas: '/api/trade-action/instruments/term-schemas',
   },
 }

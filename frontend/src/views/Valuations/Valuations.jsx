@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMarketFeedContext, useValuationFeedContext } from '../../providers/feedContext.js'
 import { useElapsedTime } from '../../hooks/useElapsedTime.js'
-import { useBooksSummary } from '../../hooks/useBooksSummary.js'
+import { usePortfolioReport } from '../../hooks/usePortfolioReport.js'
 import { useTableState } from '../../hooks/useTableState.js'
 import { STORAGE_KEYS } from '../../config/storage.js'
 import {
@@ -9,6 +9,7 @@ import {
   MAX_RENDERED_ROWS,
   VALUATION_COLUMNS,
   VALUATION_FALLBACK_SORT,
+  VALUATION_LOAD_ERROR_MESSAGE,
 } from '../../config/valuations.js'
 import {
   benchmarkDayChangeOf,
@@ -16,6 +17,7 @@ import {
   bookOptionsOf,
   bookRisksOf,
   captureValuationSnapshot,
+  pnlToneOf,
   sortValuationRows,
   summarizeValuations,
   valuationRowsOf,
@@ -52,22 +54,16 @@ export default function Valuations() {
   const { valuations, bookRisk, status, seedStatus } = useValuationFeedContext()
   const { instruments } = useMarketFeedContext()
   const { now } = useElapsedTime()
-  const booksSummary = useBooksSummary()
 
   const [activeClass, setActiveClass] = useState(null)
   const [activeBook, setActiveBook] = useState(null)
   const [query, setQuery] = useState('')
 
-  const openRows = valuationRowsOf(Object.values(valuations), now).filter(
-    (row) => !row.valuation.closed,
-  )
+  const openRows = valuationRowsOf(Object.values(valuations), now)
   const summary = summarizeValuations(openRows)
-  const { portfolio } = booksSummary
+  const { booksSummary, portfolio, headline, currency, activeTrades, withReported } =
+    usePortfolioReport(summary.open)
   const currencySubtotals = portfolio.subtotals
-  const reportedByBook = new Map(booksSummary.books.map((book) => [book.id, book.reported]))
-
-  const headline = portfolio.reported
-  const currency = headline.currency
   const headlineTitle = headline.title
   const capitalHeadline = headline.values.grossEntry
   const unrealizedHeadline = headline.values.unrealized
@@ -80,23 +76,9 @@ export default function Valuations() {
         name: 'PORTFOLIO',
         assetClass: 'ALL BOOKS',
         reported: headline,
-        open: booksSummary.data == null ? summary.open : portfolio.activeTrades,
+        open: activeTrades,
         live: summary.live,
-        alpha: portfolioMetric.alpha,
-        alphaWindowReturn: portfolioMetric.alphaWindowReturn,
-        alphaWindowPnl: portfolioMetric.alphaWindowPnl,
-        bookWindowReturn: portfolioMetric.bookWindowReturn,
-        bookWindowPnl: portfolioMetric.bookWindowPnl,
-        benchmarkWindowReturn: portfolioMetric.benchmarkWindowReturn,
-        beta: portfolioMetric.beta,
-        dollarBeta: portfolioMetric.dollarBeta,
-        rSquared: portfolioMetric.rSquared,
-        capitalBase: portfolioMetric.capitalBase,
-        benchmark: portfolioMetric.benchmark,
-        riskStatus: portfolioMetric.status,
-        riskObservations: portfolioMetric.observations,
-        riskMinimumObservations: portfolioMetric.minimumObservations,
-        riskWindow: portfolioMetric.window,
+        ...portfolioMetric,
       }
     : null
 
@@ -154,10 +136,7 @@ export default function Valuations() {
   const visibleRows = matchingRows.slice(0, MAX_RENDERED_ROWS)
   const hiddenRowCount = matchingRows.length - visibleRows.length
 
-  const books = bookRisksOf(openRows, bookRisk).map((book) => ({
-    ...book,
-    reported: reportedByBook.get(book.id) ?? null,
-  }))
+  const books = withReported(bookRisksOf(openRows, bookRisk))
   const bookOptions = bookOptionsOf(openRows)
 
   let tableContent
@@ -172,7 +151,7 @@ export default function Valuations() {
   } else if (openRows.length > 0) {
     tableContent = <EmptyState message="No valuations match these filters." />
   } else if (seedStatus === 'error') {
-    tableContent = <EmptyState message="Could not load current valuations — retrying on reconnect." />
+    tableContent = <EmptyState message={VALUATION_LOAD_ERROR_MESSAGE} />
   } else if (seedStatus === 'loading' || status === 'CONNECTING') {
     tableContent = (
       <LoadingSkeleton variant="table" rows={8} label="Connecting to the valuation stream" />
@@ -204,11 +183,7 @@ export default function Valuations() {
             label={`REALIZED PNL · ${currency}`}
             value={formatSignedAmount(realizedHeadline)}
             sub={`${portfolio.closedTrades} closed positions`}
-            tone={
-              realizedHeadline == null
-                ? 'default'
-                : realizedHeadline >= 0 ? 'pos' : 'neg'
-            }
+            tone={pnlToneOf(realizedHeadline)}
             title={headlineTitle}
           />
         )}
@@ -216,22 +191,14 @@ export default function Valuations() {
           label={`TOTAL PNL · ${currency}`}
           value={formatSignedAmount(totalHeadline)}
           sub="realized + unrealized"
-          tone={
-            totalHeadline == null
-              ? 'default'
-              : totalHeadline >= 0 ? 'pos' : 'neg'
-          }
+          tone={pnlToneOf(totalHeadline)}
           title={headlineTitle}
         />
         <StatCard
           label={`UNREALIZED PNL · ${currency}`}
           value={formatSignedAmount(unrealizedHeadline)}
           sub={`${summary.open} valued open positions · ${summary.books} books`}
-          tone={
-            unrealizedHeadline == null
-              ? 'default'
-              : unrealizedHeadline >= 0 ? 'pos' : 'neg'
-          }
+          tone={pnlToneOf(unrealizedHeadline)}
           title={headlineTitle}
         />
         <StatCard label="LIVE" value={summary.live} sub="valued now" tone="info" />

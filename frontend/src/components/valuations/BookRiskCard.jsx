@@ -20,13 +20,13 @@ function formatCapital(value) {
 export default function BookRiskCard({ book }) {
   const unrealized = book.reported?.values.unrealized ?? null
   const tone = directionOf(unrealized)
-  const ready = book.riskStatus === 'READY'
+  const ready = book.status === 'READY'
   const windowed = ready && Number.isFinite(book.alphaWindowReturn)
   const bookReturn = Number.isFinite(book.bookWindowReturn)
     ? formatPercent(book.bookWindowReturn * 100, 2)
     : 'n/a'
   const bookReturnTitle = Number.isFinite(book.bookWindowPnl)
-    ? `${formatSignedAmount(book.bookWindowPnl)} PnL over the last ${book.riskObservations} samples` +
+    ? `${formatSignedAmount(book.bookWindowPnl)} USD PnL over the last ${book.observations} samples` +
       (Number.isFinite(book.benchmarkWindowReturn)
         ? ` · ${book.benchmark} did ${formatPercent(book.benchmarkWindowReturn * 100, 2)} — this comparison drives alpha and beta`
         : '')
@@ -37,36 +37,27 @@ export default function BookRiskCard({ book }) {
       ? formatPercent(book.alpha * 100, 4)
       : 'n/a'
   const alphaTitle = windowed
-    ? `Over the same window: ${formatSignedAmount(book.alphaWindowPnl)} PnL not explained by the market move`
+    ? `Over the same window: ${formatSignedAmount(book.alphaWindowPnl)} USD PnL not explained by the market move`
     : undefined
   const beta = ready && Number.isFinite(book.beta) ? book.beta.toFixed(4) : 'n/a'
   const capital = formatCapital(book.capitalBase)
   const betaTitle =
-    ready && Number.isFinite(book.dollarBeta)
-      ? `≈ ${formatSignedAmount(book.dollarBeta / 100)} PnL per +1% ${book.benchmark}` +
+    ready && Number.isFinite(book.pnlPerPercent)
+      ? `≈ ${formatSignedAmount(book.pnlPerPercent)} USD PnL per +1% ${book.benchmark}` +
         (capital ? ` · assumes ${capital} capital base` : '')
       : undefined
   const rSquared = ready && Number.isFinite(book.rSquared) ? ` · R² ${book.rSquared.toFixed(2)}` : ''
   const lowFit = ready && Number.isFinite(book.rSquared) && book.rSquared < 0.05
   const riskNote = ready
-    ? `${book.riskObservations}/${book.riskWindow} returns${rSquared}${lowFit ? ' · low fit' : ''}`
-    : book.riskStatus === 'ZERO_BENCHMARK_VARIANCE'
+    ? `${book.observations}/${book.window} returns${rSquared}${lowFit ? ' · low fit' : ''}`
+    : book.status === 'MISSING_FX'
+      ? 'USD fixing unavailable'
+      : book.status === 'ZERO_BENCHMARK_VARIANCE'
       ? 'benchmark variance zero'
-      : Number.isFinite(book.riskMinimumObservations)
-        ? `${book.riskObservations}/${book.riskMinimumObservations} returns`
+      : Number.isFinite(book.minimumObservations)
+        ? `${book.observations}/${book.minimumObservations} returns`
         : 'no returns yet'
-  const breakdown =
-    windowed &&
-    Number.isFinite(book.beta) &&
-    Number.isFinite(book.benchmarkWindowReturn) &&
-    Number.isFinite(book.bookWindowReturn)
-      ? {
-          marketReturn: book.beta * book.benchmarkWindowReturn,
-          marketPnl: Number.isFinite(book.dollarBeta)
-            ? book.dollarBeta * book.benchmarkWindowReturn
-            : null,
-        }
-      : null
+  const breakdown = windowed && Number.isFinite(book.marketWindowReturn)
 
   return (
     <article className={`book-card stat-card stat-card--${tone}`}>
@@ -104,16 +95,16 @@ export default function BookRiskCard({ book }) {
 
       {breakdown && (
         <details className="book-card__breakdown">
-          <summary>return details</summary>
+          <summary>return details · USD</summary>
           <div className="book-card__breakdown-rows">
             <span className="book-card__breakdown-label" title={`The share of this window's result the ${book.benchmark} move accounts for, given the book's beta`}>
               β {book.beta.toFixed(2)} × index {formatPercent(book.benchmarkWindowReturn * 100, 2)}
             </span>
             <span className="book-card__breakdown-pct">
-              {formatPercent(breakdown.marketReturn * 100, 2)}
+              {formatPercent(book.marketWindowReturn * 100, 2)}
             </span>
             <span className="book-card__breakdown-usd">
-              {breakdown.marketPnl != null ? formatSignedAmount(breakdown.marketPnl) : ''}
+              {book.marketWindowPnl != null ? formatSignedAmount(book.marketWindowPnl) : ''}
             </span>
 
             <span className="book-card__breakdown-label" title="PnL the index move cannot explain — the regression intercept summed over the window">
@@ -134,9 +125,9 @@ export default function BookRiskCard({ book }) {
               {Number.isFinite(book.bookWindowPnl) ? formatSignedAmount(book.bookWindowPnl) : ''}
             </span>
           </div>
-          {Number.isFinite(book.dollarBeta) && (
+          {Number.isFinite(book.pnlPerPercent) && (
             <p className="book-card__breakdown-meta">
-              each +1% index move ≈ {formatSignedAmount(book.dollarBeta / 100)} PnL
+              each +1% index move ≈ {formatSignedAmount(book.pnlPerPercent)} USD PnL
               {capital ? ` · assumes ${capital} capital` : ''}
             </p>
           )}
