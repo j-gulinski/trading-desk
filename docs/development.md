@@ -35,7 +35,7 @@ for package in libs/* services/*; do .venv/bin/python -m pip install --no-deps -
 |---|---|
 | A pricing formula | [desk-pricing](../libs/desk-pricing/src/desk_pricing) for pure calculations, [desk-domain](../libs/desk-domain/src/desk_domain) for instrument terms, validation and units |
 | A feed | [Market Data](../services/market-data-service/src/market_data_service/feeds.py) for explicit provider registration and scheduling |
-| An execution rule | [Trade validation](../services/trade-action-service/src/trade_action_service/trade_validation.py) for planning and checks, [worker](../services/trade-action-service/src/trade_action_service/worker.py) for transaction boundaries |
+| An execution rule | [Trade validation](../services/trade-action-service/src/trade_action_service/trade_validation.py) for the execution quote, [handlers](../services/trade-action-service/src/trade_action_service/trade_handlers.py) for open, close and reassignment, [worker](../services/trade-action-service/src/trade_action_service/worker.py) for transaction boundaries |
 | A view | [React views](../frontend/src/views) and [hooks](../frontend/src/hooks) for snapshots and events. Keep valuation and lifecycle rules in Python. |
 | A signal calculation | [Indicators](../services/strategy-service/src/strategy_service/indicators) and [reference tests](../tests/strategy). Call `update(price)` in order. `None` indicates warm-up. Donchian uses the previous window. |
 

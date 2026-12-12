@@ -33,6 +33,11 @@ Replace the placeholders with a matching book, a unique key and a price from a f
 | `CLOSE_TRADE` | `trade_id` and `client_seen_price`. Optional `close_reason`. |
 | `REASSIGN_TRADES` | `book_id` and `target_book_id`. Moves the active trades of a book. |
 
+New positions need a watched source for any required spot quote. A missing, stale or end-of-day
+quote blocks entry. A recent observation from a closed market is allowed in this simulation.
+Opening on a stale discount curve requires `stale_curve_acknowledged: true`. Closing can use a
+stale price. The price tolerance still applies and missing inputs block execution.
+
 - **400** rejects malformed input at intake. **503** indicates unavailable capacity.
 - **202 RECEIVED** means the order is in memory. An outstanding duplicate gets
   `idempotent_replay: true`. Even a previously completed key can get another 202.

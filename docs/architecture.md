@@ -3,7 +3,10 @@
 The browser connects to one nginx gateway. PostgreSQL stores the trade ledger. Each service
 runs one Gunicorn process with a threaded Bottle worker, so its queues, caches and stream
 subscribers share one address space. The [server comparison](https://github.com/j-gulinski/trading-desk/blob/804ba0f770bbff60b66e18eb8d1e9fe3dc2f551e/docs/report.md)
-records the earlier WSGI/ASGI decision. Its numbers describe that experiment.
+at `804ba0f` compared WSGI and ASGI under HTTP and long-lived stream workloads. It explains
+the threaded worker choice. Those timings belong to the old test apps. Repeat that comparison
+if the server, concurrency model or stream fan-out changes. For order latency, measure POST
+to 202 and POST to the first valuation for the same trade separately.
 
 ```mermaid
 flowchart LR
@@ -75,6 +78,10 @@ sequenceDiagram
   background writer flushes the latest pending observation per pair. A burst can coalesce and a
   crash can lose unwritten ticks. Trade Action rechecks persisted inputs, so its execution price
   can differ from a preview. Curves are persisted before publication.
+- Preview and execution build model contracts with the [same field and curve rules](../libs/desk-domain/src/desk_domain/term_schemas.py).
+  At open, Trade Action locks the listed symbol or the option’s underlying. It records the
+  contract on the instrument and stores model inputs and execution evidence on the trade.
+  Closing reads that contract and uses the opposite side for a quoted position.
 - Pricing routes each quote or curve to affected trades. [Numerical models](../libs/desk-pricing/src/desk_pricing)
   have no database, clock or HTTP dependency. The backend computes quantities, model quote units
   and P&L. For a long spot position, P&L equals quantity × (current price − entry price).
@@ -105,7 +112,7 @@ A provider error or exhausted budget can delay an update. A position keeps its o
 Curve points store percentages. Models interpolate decimal zero rates with flat ends. This is a
 simplified curve model. A bond discounts coupons and principal, with the displayed quote per 100
 of face. A swap discounts fixed and projected floating legs and takes their directional difference.
-European options use Black–Scholes and intrinsic payoff at expiry. Position value scales the
+European options support Black–Scholes and intrinsic value. Position value scales the
 unit mark by quantity and multiplier. P&L scales the change from entry by signed quantity and
 multiplier. Closing substitutes the execution price for the live mark and realizes the result.
 
