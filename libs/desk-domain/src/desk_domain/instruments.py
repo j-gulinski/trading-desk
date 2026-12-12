@@ -7,6 +7,7 @@ attributes are this contract. JSON dicts exist only at the HTTP/DB edge
 
 from abc import ABC, abstractmethod
 from decimal import Decimal
+from enum import Enum
 
 from desk_domain.pricing import OPTION_MODELS
 from desk_pricing.bond import bond_pv
@@ -20,6 +21,13 @@ IRS_PAYMENTS_PER_YEAR = {"3M": 4, "6M": 2}
 
 CURVE_FIELDS = ("discount_curve",)
 _EDGE_KEYS = frozenset({"asset_class", "currency", "settlement_currency", "model"})
+
+
+class PricePolicy(str, Enum):
+    """The trade and close prices an instrument class accepts."""
+    POSITIVE = "POSITIVE"
+    NON_NEGATIVE = "NON_NEGATIVE"
+    SIGNED = "SIGNED"
 
 
 def _field(name, label, kind, **rules):
@@ -65,7 +73,7 @@ class FinancialInstrument(ABC):
     whole_quantity = False
     fixed_quantity = None
     allowed_sides = ("BUY", "SELL")
-    allows_negative_price = False
+    price_policy = PricePolicy.POSITIVE
     multiplier = 1
     size_term = None
 
@@ -111,6 +119,16 @@ class FinancialInstrument(ABC):
 
     def pricing(self):
         return {"model": self.model}
+
+    def quoted_price(self, price):
+        """A unit price in the convention the desk quotes this instrument in."""
+        return price
+
+    def position_size(self, quantity):
+        """Size of quantity units: the size term (face or notional) per unit, else the units."""
+        if quantity is None or self.size_term is None:
+            return quantity
+        return Decimal(str(getattr(self, self.size_term))) * quantity
 
     def derived(self):
         return {}
@@ -234,6 +252,12 @@ class Bond(FinancialInstrument):
     def pricing(self):
         return {"model": self.model, "discount_curve": self.discount_curve}
 
+    def quoted_price(self, price):
+        """Bonds are quoted per 100 of face; price is the present value of the whole face."""
+        if price is None:
+            return None
+        return price / Decimal(str(self.face_value)) * 100
+
     def _value(self, spot, curve):
         return {"price": bond_pv(self.contract(), curve)}
 
@@ -247,7 +271,7 @@ class InterestRateSwap(FinancialInstrument):
     symbol_prefix = "IRS"
     fixed_quantity = 1
     allowed_sides = ("BUY",)
-    allows_negative_price = True
+    price_policy = PricePolicy.SIGNED
     size_term = "notional"
     curve_roles = {"discount_curve": ("DISCOUNT", "PROJECTION")}
     fields = (
@@ -343,6 +367,7 @@ class EuropeanOption(FinancialInstrument):
     needs_quote = True
     needs_curve = any(spec["needs_curve"] for spec in OPTION_MODELS.values())
     whole_quantity = True
+    price_policy = PricePolicy.NON_NEGATIVE
     underlying_field = "underlying_symbol"
     underlying_asset_classes = ("EQUITY",)
     defaults = {"multiplier": 1, "volatility": DEFAULT_VOLATILITY}

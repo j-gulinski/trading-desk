@@ -6,8 +6,6 @@ from desk_domain.quotes import PriceBasis, execution_price
 
 class Quote:
     def __init__(self, row, state, snapshot_id=None):
-        self.provider = row.provider
-        self.symbol = row.symbol
         self.currency = row.currency
         self.bid = row.bid
         self.ask = row.ask

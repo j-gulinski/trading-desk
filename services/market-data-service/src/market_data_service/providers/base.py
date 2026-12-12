@@ -1,18 +1,29 @@
 from abc import ABC, abstractmethod
+import http.client
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from market_data_service.config import REQUEST_TIMEOUT_SECONDS, SERVICE_NAME
+from market_data_service.config import REQUEST_TIMEOUT_SECONDS, settings
 from desk_runtime.logging_config import get_logger
 
 
-log = get_logger(SERVICE_NAME)
+log = get_logger(settings.runtime.service_name)
+
+CREDENTIAL_PARAM = re.compile(r"(apikey|token|api_key)=[\"']?[^&\s\"']+", re.IGNORECASE)
+
+
+def mask_credentials(text):
+    return CREDENTIAL_PARAM.sub(r"\1=***", text)
 
 
 class ProviderError(Exception):
     def __init__(self, provider, detail, http_status=None):
+        # The detail reaches logs, /providers and audits; a transport error can carry the
+        # request URL with its key.
+        detail = mask_credentials(str(detail))
         super().__init__(f"{provider}: {detail}")
         self.provider = provider
         self.detail = detail
@@ -109,8 +120,9 @@ class ProviderClient(ABC):
                 return response.read(), response.status
         except urllib.error.HTTPError as error:
             self._raise_for_status(error, error.read())
-        except (urllib.error.URLError, TimeoutError, OSError) as error:
-            raise ProviderUnavailable(self.provider, str(error)) from error
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as error:
+            # The cause's text can hold the request URL; the masked detail replaces it.
+            raise ProviderUnavailable(self.provider, str(error)) from None
 
     def _raise_for_status(self, error, body=None):
         if error.code in (401, 403):

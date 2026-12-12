@@ -5,11 +5,11 @@ from market_data_service.official_fixing_set import NBP_GOLD_SYMBOL, is_gold
 from market_data_service.providers.base import ProviderDataError
 from market_data_service.providers.nbp.client import NbpClient
 from market_data_service.providers.nbp.normalizer import normalize_gold, normalize_rate
-from market_data_service.config import NBP_WINDOW_END, NBP_WINDOW_START, SERVICE_NAME
+from market_data_service.config import settings
 from market_data_service.provider_runtime import ProviderRuntime
-from market_data_service.official_fixing_feed import OfficialFixingFeed, PublicationCalendar
+from market_data_service.official_fixing_feed import OfficialFixingFeed
 
-log = get_logger(SERVICE_NAME)
+log = get_logger(settings.runtime.service_name)
 
 
 def _table_payload(response):
@@ -50,9 +50,4 @@ class NbpFixingFeed(OfficialFixingFeed):
         return quotes
 
 
-feed = NbpFixingFeed(
-    NBP,
-    ProviderRuntime(NBP, keyless=True),
-    NbpClient(),
-    PublicationCalendar("Europe/Warsaw", NBP_WINDOW_START, NBP_WINDOW_END),
-)
+feed = NbpFixingFeed(NBP, ProviderRuntime(NBP, keyless=True), NbpClient())

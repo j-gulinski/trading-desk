@@ -1,12 +1,13 @@
 import uuid
 
 from sqlalchemy import update
+from sqlalchemy.dialects import postgresql
 
 from desk_domain.models import Trade, Book
 from desk_domain.contract_data import split_terms
 from desk_domain.instrument_store import ensure_instrument, lock_instrument, require_watched_source
 from desk_runtime.functions import utcnow
-from trade_action_service.config import SERVICE_NAME
+from trade_action_service.config import settings
 
 
 def get_book(session, book_id):
@@ -22,11 +23,13 @@ def lock_active_book(session, book_id):
     )
 
 
-def trade_by_client_request_id(session, client_request_id):
-    return session.query(Trade).filter_by(client_request_id=client_request_id).one_or_none()
+def get_trade(session, trade_id):
+    return session.get(Trade, trade_id)
 
 
 def insert_trade(session, intent, instrument, market_data_provider, executed_price, quote):
+    """Inserts the trade and returns its id; None when a trade with this client_request_id
+    already exists."""
     now = utcnow()
     symbol = intent.get("symbol")
     trade_id = uuid.UUID(intent["trade_id"])
@@ -53,7 +56,7 @@ def insert_trade(session, intent, instrument, market_data_provider, executed_pri
         require_watched_source(session, row, market_data_provider)
         if row.asset_class != asset_class or row.currency != currency:
             raise ValueError("execution does not match instrument identity")
-    trade = Trade(
+    statement = postgresql.insert(Trade).values(
         trade_id=trade_id,
         book_id=uuid.UUID(intent["book_id"]),
         instrument_id=row.instrument_id,
@@ -65,7 +68,7 @@ def insert_trade(session, intent, instrument, market_data_provider, executed_pri
         entry_price_timestamp=quote.provider_timestamp,
         entry_snapshot_id=quote.snapshot_id,
         client_seen_price=intent.get("client_seen_price"),
-        created_by_service=SERVICE_NAME,
+        created_by_service=settings.runtime.service_name,
         status="ACTIVE",
         opened_at=now,
         source=intent.get("source") or "MANUAL",
@@ -73,9 +76,8 @@ def insert_trade(session, intent, instrument, market_data_provider, executed_pri
         trade_metadata=data.metadata(),
         created_at=now,
         updated_at=now,
-    )
-    session.add(trade)
-    return trade
+    ).on_conflict_do_nothing(constraint="uq_trades_client_request_id")
+    return session.execute(statement.returning(Trade.trade_id)).scalar_one_or_none()
 
 
 def active_trade(session, trade_id):
@@ -86,28 +88,25 @@ def active_trade(session, trade_id):
     )
 
 
-def close_trade(
-    session, trade_id, close_price, close_reason, quote, trade_metadata=None
-) -> int:
+def close_trade(session, trade_id, close_price, close_reason, quote, trade_metadata):
+    """Closes an active trade; returns its (book_id, closed_at), or None when it is not open."""
     now = utcnow()
-    values = dict(
-        status="CLOSED",
-        close_price=close_price,
-        close_price_timestamp=quote.provider_timestamp,
-        close_snapshot_id=quote.snapshot_id,
-        close_reason=close_reason,
-        closed_at=now,
-        updated_at=now,
-        valuation_finalized=False,
-    )
-    if trade_metadata is not None:
-        values["trade_metadata"] = trade_metadata
-    result = session.execute(
+    return session.execute(
         update(Trade)
         .where(Trade.trade_id == trade_id, Trade.status == "ACTIVE")
-        .values(**values)
-    )
-    return result.rowcount
+        .values(
+            status="CLOSED",
+            close_price=close_price,
+            close_price_timestamp=quote.provider_timestamp,
+            close_snapshot_id=quote.snapshot_id,
+            close_reason=close_reason,
+            closed_at=now,
+            updated_at=now,
+            valuation_finalized=False,
+            trade_metadata=trade_metadata,
+        )
+        .returning(Trade.book_id, Trade.closed_at)
+    ).one_or_none()
 
 
 def reassign_active_trades(session, source_book_id, target_book_id) -> list:

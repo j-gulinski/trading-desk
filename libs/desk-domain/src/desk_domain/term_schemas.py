@@ -87,7 +87,6 @@ def public_term_schemas(spot_catalog, curves=()):
             "fixed_quantity": instrument_type.fixed_quantity,
             "whole_quantity": instrument_type.whole_quantity,
             "allowed_sides": list(instrument_type.allowed_sides),
-            "allows_negative_price": instrument_type.allows_negative_price,
             "size_term": instrument_type.size_term,
         }
     return schemas

@@ -1,12 +1,15 @@
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     Date,
     DateTime,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     Numeric,
+    PrimaryKeyConstraint,
     Text,
     UniqueConstraint,
     text,
@@ -62,6 +65,7 @@ class Trade(Base):
         Index("ix_trades_status", "status"),
         Index("ix_trades_book_id", "book_id"),
         Index("ix_trades_instrument_id", "instrument_id"),
+        UniqueConstraint("client_request_id", name="uq_trades_client_request_id"),
     )
 
     trade_id = Column(UUID(as_uuid=True), primary_key=True)
@@ -85,7 +89,7 @@ class Trade(Base):
     )
     close_reason = Column(Text, nullable=True)
     source = Column(Text, nullable=False)
-    client_request_id = Column(Text, nullable=True, unique=True)
+    client_request_id = Column(Text, nullable=True)
     valuation_finalized = Column(Boolean, nullable=False, server_default="FALSE")
     market_data_provider = Column(Text, nullable=True)
     entry_price_timestamp = Column(DateTime(timezone=True), nullable=True)
@@ -263,4 +267,24 @@ class AuditLog(Base):
     severity = Column(Text, nullable=False)
     message = Column(Text, nullable=False)
     payload = Column(JSONB, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class TradeEvent(Base):
+    """Committed trade facts in commit order; desk_runtime.event_log reads and writes them."""
+
+    __tablename__ = "trade_events"
+    __table_args__ = (
+        PrimaryKeyConstraint("event_id", name="pk_trade_events"),
+        Index(
+            "ix_trade_events_client_request_id",
+            "client_request_id",
+            postgresql_where=text("client_request_id IS NOT NULL"),
+        ),
+    )
+
+    event_id = Column(BigInteger, Identity(always=True), nullable=False)
+    event_type = Column(Text, nullable=False)
+    client_request_id = Column(Text, nullable=True)
+    payload = Column(JSONB, nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False)

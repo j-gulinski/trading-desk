@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from desk_runtime.config import BENCHMARK_PROVIDER, BENCHMARK_SYMBOL
+from desk_runtime.config import market_defaults
 from desk_runtime.db import session_scope
 from desk_domain.instruments import instrument_type_for
 from desk_domain.models import Instrument, Trade
@@ -87,6 +87,8 @@ def load_active_set(session=None):
         held[symbol] = (asset_class, currency)
         holders.setdefault(symbol, set()).add(provider)
 
+    defaults = market_defaults()
+    benchmark_symbol = defaults.benchmark_symbol
     entries = {}
     for symbol, (asset_class, currency) in held.items():
         entries[symbol] = ActiveSymbol(
@@ -97,21 +99,21 @@ def load_active_set(session=None):
         current = entries.get(symbol)
         entries[symbol] = ActiveSymbol(
             symbol, asset_class, currency,
-            1 if current is not None or symbol == BENCHMARK_SYMBOL else 2,
+            1 if current is not None or symbol == benchmark_symbol else 2,
             watched_by=chosen,
             held_by=current.held_by if current else EMPTY,
             retired=retired,
         )
 
-    benchmark = entries.get(BENCHMARK_SYMBOL)
-    entries[BENCHMARK_SYMBOL] = ActiveSymbol(
-        BENCHMARK_SYMBOL,
+    benchmark = entries.get(benchmark_symbol)
+    entries[benchmark_symbol] = ActiveSymbol(
+        benchmark_symbol,
         benchmark.asset_class if benchmark else "EQUITY",
         benchmark.currency if benchmark else "USD",
         1,
         watched_by=benchmark.watched_by if benchmark else EMPTY,
         held_by=benchmark.held_by if benchmark else EMPTY,
-        benchmark_by=frozenset({BENCHMARK_PROVIDER}),
+        benchmark_by=frozenset({defaults.benchmark_provider}),
         retired=benchmark.retired if benchmark else False,
     )
     return entries

@@ -1,41 +1,41 @@
 """Checkpointed Market Data SSE consumer and targeted valuation dispatcher."""
 
 import json
+import threading
 import urllib.request
 
-from desk_domain.audit import write_audit
-from desk_runtime.config import BENCHMARK_PROVIDER, BENCHMARK_SYMBOL
+from desk_runtime.config import market_defaults
+from desk_runtime.lifecycle import add_readiness_check
 from desk_runtime.logging_config import get_logger
 from desk_runtime.streams import follow_stream
-from pricing_service import cache
-from pricing_service.config import MARKET_DATA_SNAPSHOT_URL, MARKET_DATA_STREAM_URL, SERVICE_NAME
+from pricing_service.state import state
+from pricing_service.config import settings
 from pricing_service.book_risk import sample_and_publish
-from pricing_service.valuation_engine import value_all_active, value_curve, value_quote
-from pricing_service.valuation_publisher import publish_valuation
+from pricing_service.valuation_engine import audit, value_trades
 
-log = get_logger(SERVICE_NAME)
+log = get_logger(settings.runtime.service_name)
+stream_ready = threading.Event()
+add_readiness_check("market_data_stream", stream_ready.is_set)
 
 
 def _handle(event_type, tick):
-    cache.record_market_event(tick.get("event_time"))
+    state.record_market_event(tick.get("event_time"))
 
     if event_type == "market_remove":
-        cache.drop_spots(tick.get("rows") or [])
+        state.drop_spots(tick.get("rows") or [])
         return
 
     if event_type == "curve_tick":
-        if not cache.update_curve(tick):
-            return
-        for event in value_curve(tick["curve_name"]):
-            publish_valuation(event)
+        if state.update_curve(tick):
+            value_trades(state.trades_for_curve(tick["curve_name"]))
         return
 
-    if not cache.update_spot(tick):
+    if not state.update_spot(tick):
         return
-    for event in value_quote(tick["provider"], tick["symbol"]):
-        publish_valuation(event)
-    if tick["symbol"] == BENCHMARK_SYMBOL and tick["provider"] == BENCHMARK_PROVIDER:
-        if tick.get("mid") is not None:
+    value_trades(state.trades_for_quote(tick["provider"], tick["symbol"]))
+    defaults = market_defaults()
+    if tick["symbol"] == defaults.benchmark_symbol and tick["provider"] == defaults.benchmark_provider:
+        if tick.get("mid") is not None and tick.get("freshness") == "LIVE":
             sample_and_publish(tick["mid"])
 
 
@@ -46,9 +46,9 @@ def _reconcile_market_state():
     are therefore queued by Market Data and can be consumed after the snapshot.
     """
     try:
-        with urllib.request.urlopen(MARKET_DATA_SNAPSHOT_URL, timeout=10) as response:
+        with urllib.request.urlopen(settings.market_data_snapshot_url, timeout=10) as response:
             snapshot = json.loads(response.read())
-        cache.replace_market_state(
+        state.replace_market_state(
             snapshot.get("spots") or {}, snapshot.get("curves") or {}
         )
     except Exception as error:
@@ -69,10 +69,8 @@ def _reconcile_market_state():
         event_id=checkpoint["event_id"],
     )
     try:
-        events = value_all_active()
-        for event in events:
-            publish_valuation(event)
-        log.info("active_trades_revalued_after_reconcile", valuations=len(events))
+        valuations = value_trades(state.active_trades_snapshot())
+        log.info("active_trades_revalued_after_reconcile", valuations=len(valuations))
     except Exception:
         log.exception("reconciled_active_trade_revaluation_failed")
     return checkpoint
@@ -95,14 +93,13 @@ def _handle_after_checkpoint(event_type, tick, checkpoint):
 
 
 def _set_connected(connected):
-    cache.set_market_data_connection("CONNECTED" if connected else "RECONNECTING")
+    state.set_market_data_connection("CONNECTED" if connected else "RECONNECTING")
     if connected:
-        write_audit(SERVICE_NAME, "STREAM_CONNECTED", "Connected to market data stream")
+        audit("STREAM_CONNECTED", "Connected to market data stream")
     else:
-        write_audit(SERVICE_NAME, "STREAM_DISCONNECTED", "Market data stream disconnected",
-                    severity="WARNING")
+        audit("STREAM_DISCONNECTED", "Market data stream disconnected", severity="WARNING")
 
 
 def market_data_stream_consumer():
-    follow_stream(MARKET_DATA_STREAM_URL, _reconcile_market_state, _handle_after_checkpoint,
-                  _set_connected, log)
+    follow_stream(settings.market_data_stream_url, _reconcile_market_state, _handle_after_checkpoint,
+                  _set_connected, log, stream_ready)
