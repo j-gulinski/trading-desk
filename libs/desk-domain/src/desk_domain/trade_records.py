@@ -1,42 +1,69 @@
-"""Active trade records and realized totals shared by the read models."""
-
+from dataclasses import dataclass
 from decimal import Decimal
 
 from sqlalchemy import and_, func
 
-from desk_domain.models import Trade, Valuation
-
 from desk_domain.contract_data import trade_instrument, trade_terms
-
-# Instrument terms and trade metadata are read from JSONB, so a JSON round trip changes
-# only the Decimal columns.
-_MONEY_FIELDS = ("quantity", "trade_price")
-# trade_opened adds these next to the record.
-_EVENT_FIELDS = ("status", "opened_at")
+from desk_domain.instruments import FinancialInstrument, instrument_for
+from desk_domain.models import Book, Trade, Valuation
 
 
-def active_trade_record(trade, book_name) -> dict:
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TradeRecord:
+    """Detached contract and execution terms shared by Pricing and Blotter."""
+
+    trade_id: str
+    book_id: str
+    book_name: str
+    side: str
+    quantity: Decimal
+    trade_price: Decimal
+    market_data_provider: str | None
+    instrument: FinancialInstrument
+    terms: dict
+
+    @classmethod
+    def from_trade(cls, trade, book_name):
+        instrument = trade_instrument(trade)
+        return cls(
+            trade_id=str(trade.trade_id), book_id=str(trade.book_id), book_name=book_name,
+            side=trade.side, quantity=trade.quantity, trade_price=trade.trade_price,
+            market_data_provider=trade.market_data_provider, instrument=instrument,
+            terms=trade_terms(trade, instrument),
+        )
+
+    @classmethod
+    def from_event(cls, data):
+        terms = data["metadata"]
+        return cls(
+            trade_id=data["trade_id"], book_id=data["book_id"], book_name=data["book_name"],
+            side=data["side"], quantity=Decimal(data["quantity"]), trade_price=Decimal(data["trade_price"]),
+            market_data_provider=data["market_data_provider"],
+            instrument=instrument_for(data["asset_class"], data["symbol"], terms), terms=terms,
+        )
+
+
+def trade_fields(trade: Trade, instrument: FinancialInstrument) -> dict:
+    """Execution fields shared by the opening event and the trade list."""
     return {
         "trade_id": str(trade.trade_id),
         "book_id": str(trade.book_id),
-        "book_name": book_name,
-        "asset_class": trade.instrument.asset_class,
-        "symbol": trade.instrument.symbol,
+        "asset_class": instrument.asset_class,
+        "symbol": instrument.symbol,
+        "currency": trade.trade_currency,
         "side": trade.side,
         "quantity": trade.quantity,
         "trade_price": trade.trade_price,
-        "currency": trade.trade_currency,
         "market_data_provider": trade.market_data_provider,
-        "metadata": trade_terms(trade, trade_instrument(trade)),
+        "status": trade.status,
+        "opened_at": trade.opened_at,
     }
 
 
-def active_trade_from_json(data) -> dict:
-    """The active_trade_record behind a trade_opened event's "trade" object."""
-    return {
-        key: Decimal(value) if key in _MONEY_FIELDS else value
-        for key, value in data.items() if key not in _EVENT_FIELDS
-    }
+def active_trades(session):
+    rows = (session.query(Trade, Book.name).join(Book, Book.book_id == Trade.book_id)
+            .filter(Trade.status == "ACTIVE").order_by(Trade.opened_at.desc()))
+    return [TradeRecord.from_trade(trade, name) for trade, name in rows]
 
 
 def closed_totals(session) -> list[dict]:

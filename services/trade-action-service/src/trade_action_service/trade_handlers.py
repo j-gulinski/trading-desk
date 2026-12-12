@@ -1,13 +1,13 @@
-"""Per-action steps of the order worker. Every function runs inside the worker's transaction
-and never commits; the worker appends the outcome's event last and commits."""
+"""The order worker commits each handler's changes, audit and event together."""
 
 from dataclasses import dataclass
 from uuid import UUID
 
 from desk_domain.audit import write_audit
-from desk_domain.contract_data import trade_instrument
-from desk_domain.trade_records import active_trade_record
+from desk_domain.contract_data import trade_instrument, trade_terms
+from desk_domain.trade_records import trade_fields
 from desk_domain.trade_rules import validate_quantity, validate_side
+
 from trade_action_service import repository
 from trade_action_service.config import settings
 from trade_action_service.trade_validation import execution_quote, opening_instrument
@@ -28,8 +28,6 @@ OUTCOME_ACTIONS = {
 
 @dataclass(frozen=True)
 class Outcome:
-    """What an order ended with: the event to append (an executed order's payload carries
-    the result body the status read returns) and, for a rejection, the reason."""
     event_type: str
     payload: dict
     reason: str | None = None
@@ -101,8 +99,11 @@ def open_trade(session, order):
         "price_basis": quote.basis, "executed_price": str(quote.price),
     })
     return Outcome(OPENED_EVENT, {
-        "trade": {**active_trade_record(trade, book.name), "status": trade.status,
-                  "opened_at": trade.opened_at},
+        "trade": {
+            **trade_fields(trade, instrument),
+            "book_name": book.name,
+            "metadata": trade_terms(trade, instrument),
+        },
         "result": {"status": "opened", "trade_id": intent["trade_id"],
                    "client_request_id": order.client_request_id, "executed_price": str(quote.price)},
     }, trade_id=intent["trade_id"])

@@ -442,8 +442,8 @@ export default function TradeDetailPanel({
                   ? providerLabel(trade.provider ?? valuation.marketDataProvider)
                   : null}
               </DetailField>
-              <DetailField label={trade.terms?.discount_curve ? 'Curve as of' : 'Quote time'}>
-                {trade.entryPriceAtMs == null ? null : formatDateTime(trade.entryPriceAtMs)}
+              <DetailField label={trade.provider ? 'Entry quote time' : 'Entry curve as of'}>
+                {trade.provider ? formatDateTime(trade.entryPriceAtMs) : trade.terms?.discount_curve_as_of}
               </DetailField>
               {trade.terms != null &&
                 Object.keys(trade.terms).some(
@@ -480,8 +480,8 @@ export default function TradeDetailPanel({
                   <DetailField label={valueLabelOf(trade, 'Close')}>
                     {tradeValueText(trade, trade.closeQuotedPrice)}
                   </DetailField>
-                  <DetailField label="Close quote time">
-                    {trade.closePriceAtMs == null ? null : formatDateTime(trade.closePriceAtMs)}
+                  <DetailField label={trade.provider ? 'Close quote time' : 'Close curve as of'}>
+                    {trade.provider ? formatDateTime(trade.closePriceAtMs) : trade.terms?.close_discount_curve_as_of}
                   </DetailField>
                   <DetailField label="Close reason">{trade.closeReason}</DetailField>
                 </>

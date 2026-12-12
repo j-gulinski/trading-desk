@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
@@ -31,6 +33,14 @@ def session_scope():
     if _session_factory is None:
         raise RuntimeError("database is not configured; call configure_database() at startup")
     return _session_factory.begin()
+
+
+@contextmanager
+def snapshot_session():
+    """Give related reads a single PostgreSQL snapshot, even across a concurrent commit."""
+    with session_scope() as session:
+        session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+        yield session
 
 
 def sqlstate(exc):

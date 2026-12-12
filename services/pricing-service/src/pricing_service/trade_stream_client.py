@@ -1,16 +1,14 @@
-"""Trade event consumer: keeps the active set and terminal valuations in step with the
-trade event log of Trade Action."""
-
 import threading
 
-from desk_domain.trade_records import active_trade_from_json
-from desk_runtime.streams import follow_stream
+from desk_domain.trade_records import TradeRecord
 from desk_runtime.lifecycle import add_readiness_check
 from desk_runtime.logging_config import get_logger
+from desk_runtime.streams import follow_stream
+
 from pricing_service import repository
-from pricing_service.state import state
 from pricing_service.config import settings
-from pricing_service.valuation_engine import clear_blocked, value_trades
+from pricing_service.state import state
+from pricing_service.valuation_engine import value_trades
 from pricing_service.valuation_publisher import publish_valuation
 
 log = get_logger(settings.runtime.service_name)
@@ -22,7 +20,6 @@ def snapshot():
     offset, active, realized, names, finals = repository.load_snapshot()
     state.replace_trades(active, realized, names)
     for valuation in finals:
-        clear_blocked(valuation.trade_id)
         publish_valuation(valuation)
     value_trades(state.active_trades_snapshot())
     state.record_trade_event_id(offset)
@@ -31,7 +28,7 @@ def snapshot():
 
 
 def _trade_opened(data):
-    trade = active_trade_from_json(data["trade"])
+    trade = TradeRecord.from_event(data["trade"])
     state.add_active_trade(trade)
     value_trades([trade])
 
@@ -40,7 +37,6 @@ def _trade_closed(data):
     trade_id = data["trade_id"]
     finals = repository.finalize_close(trade_id)
     state.retire_trade(trade_id, finals)
-    clear_blocked(trade_id)
     for valuation in finals:
         publish_valuation(valuation)
 

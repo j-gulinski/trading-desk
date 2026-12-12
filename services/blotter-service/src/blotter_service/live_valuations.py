@@ -26,16 +26,15 @@ def record(data):
             _latest.pop(trade_id, None)
             return
         current = _latest.get(trade_id)
-        current_at = current.valued_at() if current is not None else None
-        incoming_at = valuation.valued_at()
-        if current_at is not None and incoming_at is not None and incoming_at < current_at:
+        if current and valuation.valuation_time < current.valuation_time:
             return
         _latest[trade_id] = valuation
 
 
-def get(trade_id):
+def get(trade_id, book_id):
     with _lock:
-        return _latest.get(trade_id)
+        mark = _latest.get(trade_id)
+        return mark if mark and mark.book_id == book_id else None
 
 
 def count():

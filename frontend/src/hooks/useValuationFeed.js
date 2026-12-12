@@ -28,14 +28,16 @@ export function useValuationFeed() {
     onEvent: (name, data) => {
       if (name === BOOK_RISK_EVENT) {
         const metric = bookRiskOf(data)
-        if (metric) setBookRisk((previous) => mergeBookRisks(previous, [metric]))
+        if (!metric) return
+        duringSeed.current?.risk.set(metric.id, metric)
+        setBookRisk((previous) => mergeBookRisks(previous, [metric]))
         return
       }
       const update = valuationOf(data)
       if (!update) return
 
       const received = { ...update, receivedAtMs: Date.now() }
-      duringSeed.current?.set(received.id, received)
+      duringSeed.current?.valuations.set(received.id, received)
       if (received.closed) {
         drop([received.id])
         setValuations((previous) => mergeValuations(previous, [received]))
@@ -46,9 +48,9 @@ export function useValuationFeed() {
   })
 
   const seedStatus = useStreamSeed(status, async (signal) => {
-    // Drop positions closed while disconnected, retaining events newer than the snapshot.
+    // Rebuild both caches from this connection, including updates received during the reads.
     clear()
-    const pending = new Map()
+    const pending = { valuations: new Map(), risk: new Map() }
     duringSeed.current = pending
     try {
       const [valuationSeed, riskSeed] = await Promise.all([
@@ -57,8 +59,9 @@ export function useValuationFeed() {
       ])
       if (signal.aborted) return
       const current = mergeValuations({}, valuationsFromSeed(valuationSeed))
-      setValuations(mergeValuations(current, pending.values()))
-      setBookRisk((previous) => mergeBookRisks(previous, bookRisksFromSeed(riskSeed)))
+      setValuations(mergeValuations(current, pending.valuations.values()))
+      const metrics = mergeBookRisks({}, bookRisksFromSeed(riskSeed))
+      setBookRisk(mergeBookRisks(metrics, pending.risk.values()))
     } finally {
       if (duringSeed.current === pending) duringSeed.current = null
     }

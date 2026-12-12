@@ -132,6 +132,7 @@ export default function BookCard({
   onDelete,
 }) {
   const { reported } = book
+  const unit = book.activeTrades || book.closedTrades ? ` · ${reported.currency}` : ''
 
   return (
     <article
@@ -152,25 +153,25 @@ export default function BookCard({
 
       <div className="book-tile__pnl">
         <PnlMetric
-          label={`Gross entry · ${reported.currency}`}
+          label={`Gross entry${unit}`}
           value={reported.values.grossEntry}
           title={reported.title}
           signed={false}
         />
         <PnlMetric
-          label={`Unrealized · ${reported.currency}`}
+          label={`Unrealized${unit}`}
           value={reported.values.unrealized}
           title={reported.title}
         />
         {book.closedTrades > 0 && (
           <>
             <PnlMetric
-              label={`Realized · ${reported.currency}`}
+              label={`Realized${unit}`}
               value={reported.values.realized}
               title={reported.title}
             />
             <PnlMetric
-              label={`Total PnL · ${reported.currency}`}
+              label={`Total PnL${unit}`}
               value={reported.values.total}
               title={reported.title}
             />

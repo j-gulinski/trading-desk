@@ -1,17 +1,13 @@
-"""Thread-safe in-memory state for the pricing process."""
-
 import threading
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 
-from pricing_service.config import settings
-from desk_runtime.config import market_defaults
-from desk_runtime.logging_config import get_logger
-from desk_domain.quotes import as_decimal
 from desk_domain.fx import official_rates, resolve_rate
-from desk_domain.instruments import FinancialInstrument, instrument_for
-
-log = get_logger(settings.runtime.service_name)
+from desk_domain.instruments import FinancialInstrument
+from desk_domain.quotes import as_decimal
+from desk_domain.trade_records import TradeRecord
+from desk_runtime.config import market_defaults
 
 SPOT_PRICE_FIELDS = ("bid", "ask", "last", "mid")
 
@@ -27,25 +23,16 @@ def _revision(row, primary):
     return (str(row.get(primary) or ""), str(row.get("received_at") or ""))
 
 
-def _routes(trade):
-    """(quote key, curve name) whose updates revalue the trade; None for either when unused."""
-    try:
-        instrument = instrument_for(trade["asset_class"], trade["symbol"], trade["metadata"])
-    except (TypeError, ValueError):
-        log.warning("trade_not_indexed", trade_id=trade["trade_id"])
-        return None, None
-    quote = (trade["market_data_provider"], instrument.quote_symbol) if instrument.needs_quote else None
-    curve = instrument.discount_curve if instrument.uses_curve() else None
-    return quote, curve
+def _routes(trade: TradeRecord):
+    instrument = trade.instrument
+    if instrument.needs_quote:
+        yield trade.market_data_provider, instrument.quote_symbol
+    if instrument.uses_curve():
+        yield instrument.discount_curve
 
 
 class PricingState:
-    """Live pricing state behind one lock; durable data access belongs in repository.py.
-
-    Nothing under the lock logs or does I/O. Trade and valuation records are stored and
-    returned as the same objects and never changed in place: pricing threads hold them
-    outside the lock, and valuation currency is checked by identity.
-    """
+    """Readers keep records after releasing the lock. Replace records instead of mutating them."""
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -54,21 +41,16 @@ class PricingState:
         self._market_data_connection = "DISCONNECTED"
         self._trade_stream_connection = "DISCONNECTED"
         self._last_trade_event_id = None
-        # Spot quotes are keyed by (provider, symbol), while curves use the stable curve name.
         self._spots = {}
         self._curves = {}
-        self._active_trades = {}
-        self._trades_by_quote = {}
-        self._trades_by_curve = {}
-        # trade_id -> (quote key, curve name) the trade is indexed under.
-        self._trade_routes = {}
+        self._active_trades: dict[str, TradeRecord] = {}
+        self._trade_ids: dict[tuple[str, str] | str, set[str]] = {}
+        self._blocked = set()
         self._last_written_at = {}
         self._latest_valuations = {}
         self._realized = {}
         self._book_names = {}
-        self._book_risk_metrics = {}
-
-    # Market data state
+        self._book_risk_metrics = []
 
     def update_spot(self, tick):
         parsed = _parsed_spot(tick)
@@ -149,117 +131,94 @@ class PricingState:
                 "last_trade_event_id": self._last_trade_event_id,
             }
 
-    # Active trade state and market-data routing
+    def _index(self, trade):
+        self._active_trades[trade.trade_id] = trade
+        for key in _routes(trade):
+            self._trade_ids.setdefault(key, set()).add(trade.trade_id)
 
-    def _route(self, trade_id, routes):
-        quote, curve = routes
-        self._trade_routes[trade_id] = routes
-        if quote is not None:
-            self._trades_by_quote.setdefault(quote, set()).add(trade_id)
-        if curve is not None:
-            self._trades_by_curve.setdefault(curve, set()).add(trade_id)
-
-    def _unroute(self, trade_id):
-        quote, curve = self._trade_routes.pop(trade_id, (None, None))
-        for index, key in ((self._trades_by_quote, quote), (self._trades_by_curve, curve)):
-            if key is None:
-                continue
-            ids = index.get(key)
-            if ids is not None:
-                ids.discard(trade_id)
+    def _remove(self, trade_id):
+        self._blocked.discard(trade_id)
+        self._latest_valuations.pop(trade_id, None)
+        trade = self._active_trades.pop(trade_id, None)
+        if trade:
+            for key in _routes(trade):
+                ids = self._trade_ids[key]
+                ids.remove(trade_id)
                 if not ids:
-                    del index[key]
+                    del self._trade_ids[key]
 
-    def trades_for_quote(self, provider, symbol):
+    def trades_for(self, key: tuple[str, str] | str):
+        """A quote routes by (provider, symbol), a curve by name."""
         with self._lock:
-            return [
-                self._active_trades[trade_id]
-                for trade_id in self._trades_by_quote.get((provider, symbol), ())
-            ]
-
-    def trades_for_curve(self, curve_name):
-        with self._lock:
-            return [
-                self._active_trades[trade_id]
-                for trade_id in self._trades_by_curve.get(curve_name, ())
-            ]
+            return [self._active_trades[trade_id] for trade_id in self._trade_ids.get(key, ())]
 
     def replace_trades(self, trades, realized, names):
-        """Replace the whole active set, as loaded from the database."""
-        routes = {trade_id: _routes(trade) for trade_id, trade in trades.items()}
         with self._lock:
-            self._active_trades = dict(trades)
             self._realized = realized
             self._book_names = names
             self._latest_valuations.clear()
-            self._trades_by_quote, self._trades_by_curve, self._trade_routes = {}, {}, {}
-            for trade_id, trade_routes in routes.items():
-                self._route(trade_id, trade_routes)
-            # Write times of trades still active are kept, so a reload does not shorten the interval.
+            self._active_trades.clear()
+            self._trade_ids.clear()
+            for trade in trades:
+                self._index(trade)
+            self._blocked.intersection_update(self._active_trades)
+            # Reconnecting must not shorten the write interval.
             self._last_written_at = {
-                trade_id: at for trade_id, at in self._last_written_at.items() if trade_id in trades
+                trade_id: at for trade_id, at in self._last_written_at.items() if trade_id in self._active_trades
             }
 
     def add_active_trade(self, trade):
-        routes = _routes(trade)
-        trade_id = trade["trade_id"]
         with self._lock:
-            self._unroute(trade_id)
-            self._active_trades[trade_id] = trade
-            self._book_names[trade["book_id"]] = trade["book_name"]
-            self._route(trade_id, routes)
+            self._remove(trade.trade_id)
+            self._book_names[trade.book_id] = trade.book_name
+            self._index(trade)
 
     def retire_trade(self, trade_id, finals):
         with self._lock:
             self._last_written_at.pop(trade_id, None)
-            self._latest_valuations.pop(trade_id, None)
-            self._active_trades.pop(trade_id, None)
-            self._unroute(trade_id)
+            self._remove(trade_id)
             for valuation in finals:
                 key = valuation.book_id, valuation.currency
                 self._realized[key] = self._realized.get(key, Decimal(0)) + valuation.realized_pnl
                 self._book_names[valuation.book_id] = valuation.book_name
 
+    def _update_book(self, trade_ids, book_id, book_name):
+        self._book_names[book_id] = book_name
+        changed = []
+        for trade_id in trade_ids:
+            trade = self._active_trades.get(trade_id)
+            if trade is None or (trade.book_id, trade.book_name) == (book_id, book_name):
+                continue
+            updated = replace(trade, book_id=book_id, book_name=book_name)
+            self._active_trades[trade_id] = updated
+            self._latest_valuations.pop(trade_id, None)
+            changed.append(updated)
+        return changed
+
     def move_trades(self, trade_ids, book_id, book_name):
-        """Assign active trades to another book; returns the moved records."""
-        moved = []
         with self._lock:
-            self._book_names[book_id] = book_name
-            for trade_id in trade_ids:
-                trade = self._active_trades.get(trade_id)
-                if trade is None:
-                    continue
-                self._active_trades[trade_id] = {**trade, "book_id": book_id, "book_name": book_name}
-                moved.append(self._active_trades[trade_id])
-        return moved
+            return self._update_book(trade_ids, book_id, book_name)
 
     def rename_book(self, book_id, name):
-        """Set the book name on its active trades; returns the records that changed."""
-        renamed = []
         with self._lock:
-            self._book_names[book_id] = name
-            for trade_id, trade in self._active_trades.items():
-                if trade["book_id"] == book_id and trade["book_name"] != name:
-                    self._active_trades[trade_id] = {**trade, "book_name": name}
-                    renamed.append(self._active_trades[trade_id])
-        return renamed
+            ids = (t.trade_id for t in self._active_trades.values() if t.book_id == book_id)
+            return self._update_book(ids, book_id, name)
 
     def active_trades_snapshot(self):
         with self._lock:
             return list(self._active_trades.values())
 
-    def claim_valuation_write(self, trade_id, now, interval_seconds):
+    def claim_valuation_write(self, valuation, interval_seconds):
+        trade_id = valuation.trade_id
+        now = valuation.valuation_time
         with self._lock:
-            # A trade retired since its valuation was recorded gets no row and no entry.
-            if trade_id not in self._active_trades:
+            if self._latest_valuations.get(trade_id) is not valuation:
                 return False
             last = self._last_written_at.get(trade_id)
             if last is not None and (now - last).total_seconds() < interval_seconds:
                 return False
             self._last_written_at[trade_id] = now
             return True
-
-    # Latest valuation and book-risk state
 
     def book_pnl_snapshot(self):
         """Mark cumulative P&L in USD using the latest official fixings in the feed."""
@@ -290,28 +249,32 @@ class PricingState:
                 entry["pnl"] += amount * rate
         return totals
 
-    def set_book_risk(self, metrics):
+    def replace_book_risk(self, metrics):
         with self._lock:
-            self._book_risk_metrics[metrics["book_id"]] = metrics
+            self._book_risk_metrics = metrics
 
     def all_book_risk(self):
         with self._lock:
-            return list(self._book_risk_metrics.values())
+            return self._book_risk_metrics.copy()
 
-    def record_live_valuation(self, valuation):
-        """Records a live valuation only while its trade is active in the valuation's book.
-
-        The check and the record share one lock hold, so a trade retired after its close
-        cannot get a live valuation recorded (and queued for writing) afterwards.
-        """
+    def mark_blocked(self, trade):
+        """Audit a missing input once until the trade can be valued again."""
         with self._lock:
-            trade = self._active_trades.get(valuation.trade_id)
-            if trade is None or trade["book_id"] != valuation.book_id:
+            if self._active_trades.get(trade.trade_id) is not trade or trade.trade_id in self._blocked:
                 return False
-            existing = self._latest_valuations.get(valuation.trade_id)
-            if existing and existing.valued_at() > valuation.valued_at():
+            self._blocked.add(trade.trade_id)
+            return True
+
+    def record_live_valuation(self, trade, valuation):
+        with self._lock:
+            # A move, rename or reload can supersede the trade while pricing runs outside the lock.
+            if self._active_trades.get(trade.trade_id) is not trade:
                 return False
-            self._latest_valuations[valuation.trade_id] = valuation
+            existing = self._latest_valuations.get(trade.trade_id)
+            if existing and existing.valuation_time > valuation.valuation_time:
+                return False
+            self._blocked.discard(trade.trade_id)
+            self._latest_valuations[trade.trade_id] = valuation
             return True
 
     def is_current_valuation(self, valuation):

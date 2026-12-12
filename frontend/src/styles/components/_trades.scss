@@ -553,12 +553,20 @@
   .trade-detail__metrics {
     grid-template-columns: minmax(0, 1fr);
   }
-  .trade-detail__attribution {
-    overflow-x: auto;
-  }
   .trade-detail__attribution-head,
   .trade-detail__attribution-row {
-    min-width: 520px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+
+    > span {
+      padding: var(--sp-2);
+    }
+  }
+  .trade-detail__attribution-head > span:first-child {
+    display: none;
+  }
+  .trade-detail__attribution-row > span:first-child {
+    grid-column: 1 / -1;
+    padding-bottom: 0;
   }
   .trade-detail__footer {
     padding: var(--sp-2) var(--sp-4);

@@ -1,36 +1,36 @@
 import uuid
 
 from sqlalchemy import func
+from sqlalchemy.orm import contains_eager
 
 from desk_domain.contract_data import trade_instrument, trade_terms
-from desk_domain.instruments import instrument_type_for, type_view_for
-from desk_domain.models import AuditLog, Book, Instrument, Trade, Valuation
-from desk_domain.trade_records import closed_totals
-from desk_runtime.db import session_scope
+from desk_domain.fx import official_rates
+from desk_domain.instruments import type_view
+from desk_domain.models import (
+    AuditLog,
+    Book,
+    Instrument,
+    MarketDataSpotPrice,
+    Trade,
+    Valuation,
+)
+from desk_domain.providers import OFFICIAL_FIXING_PROVIDERS
+from desk_domain.trade_records import active_trades, closed_totals, trade_fields
+from desk_domain.valuation_records import valuation_fields
+from desk_runtime.db import snapshot_session
 
 
 def _trade_record(trade: Trade) -> dict:
-    asset_class = trade.instrument.asset_class
     instrument = trade_instrument(trade)
     return {
-        "trade_id": str(trade.trade_id),
-        "book_id": str(trade.book_id),
-        "asset_class": asset_class,
-        **type_view_for(asset_class),
-        "symbol": trade.instrument.symbol,
-        "side": trade.side,
-        "quantity": trade.quantity,
+        **trade_fields(trade, instrument),
+        **type_view(instrument),
         "position_size": instrument.position_size(trade.quantity),
-        "trade_price": trade.trade_price,
         "quoted_trade_price": instrument.quoted_price(trade.trade_price),
-        "currency": trade.trade_currency,
-        "status": trade.status,
-        "opened_at": trade.opened_at,
         "closed_at": trade.closed_at,
         "close_price": trade.close_price,
         "quoted_close_price": instrument.quoted_price(trade.close_price),
         "close_reason": trade.close_reason,
-        "market_data_provider": trade.market_data_provider,
         "entry_price_timestamp": trade.entry_price_timestamp,
         "entry_snapshot_id": trade.entry_snapshot_id,
         "close_price_timestamp": trade.close_price_timestamp,
@@ -39,138 +39,118 @@ def _trade_record(trade: Trade) -> dict:
         "source": trade.source,
         "created_by_service": trade.created_by_service,
         "terms": trade_terms(trade, instrument),
-        "model_priced": instrument_type_for(asset_class).ticket_kind != "spot",
+        "model_priced": instrument.ticket_kind != "spot",
     }
 
 
-def _valuation_record(valuation: Valuation) -> dict:
-    return {
-        "valuation_time": valuation.valuation_time,
-        "fair_value": valuation.fair_value,
-        "unrealized_pnl": valuation.unrealized_pnl,
-        "realized_pnl": valuation.realized_pnl,
-        "total_pnl": valuation.total_pnl,
-        "currency": valuation.currency,
-        "market_data_provider": valuation.market_data_provider,
-        "market_data_timestamp": valuation.market_data_timestamp,
-        "valuation_payload": valuation.valuation_payload or {},
-    }
-
-
-def list_trades(*, book_id=None, asset_class=None, status=None, symbol=None,
+def list_trades(session, *, book_id=None, asset_class=None, status=None, symbol=None,
                 client_request_id=None, limit=100, offset=0) -> list[dict]:
-    with session_scope() as session:
-        query = session.query(Trade).join(Trade.instrument)
-        if book_id is not None:
-            query = query.filter(Trade.book_id == uuid.UUID(book_id))
-        if asset_class is not None:
-            query = query.filter(Instrument.asset_class == asset_class)
-        if status is not None:
-            query = query.filter(Trade.status == status)
-        if symbol is not None:
-            query = query.filter(Instrument.symbol == symbol)
-        if client_request_id is not None:
-            query = query.filter(Trade.client_request_id == client_request_id)
-        rows = query.order_by(Trade.opened_at.desc(), Trade.trade_id.desc()).limit(limit).offset(offset).all()
-        return [_trade_record(row) for row in rows]
+    query = session.query(Trade).join(Trade.instrument).options(contains_eager(Trade.instrument))
+    if book_id is not None:
+        query = query.filter(Trade.book_id == uuid.UUID(book_id))
+    if asset_class is not None:
+        query = query.filter(Instrument.asset_class == asset_class)
+    if status is not None:
+        query = query.filter(Trade.status == status)
+    if symbol is not None:
+        query = query.filter(Instrument.symbol == symbol)
+    if client_request_id is not None:
+        query = query.filter(Trade.client_request_id == client_request_id)
+    rows = query.order_by(Trade.opened_at.desc(), Trade.trade_id.desc()).limit(limit).offset(offset).all()
+    return [_trade_record(row) for row in rows]
 
 
-def get_trade(trade_id: str) -> dict | None:
-    with session_scope() as session:
-        row = session.get(Trade, uuid.UUID(trade_id))
-        return _trade_record(row) if row else None
+def get_trade(session, trade_id: str) -> dict | None:
+    row = session.get(Trade, uuid.UUID(trade_id))
+    return _trade_record(row) if row else None
 
 
-def active_trades() -> list[dict]:
-    with session_scope() as session:
-        rows = (
-            session.query(Trade)
-            .filter(Trade.status == "ACTIVE")
-            .order_by(Trade.opened_at.desc())
-            .all()
-        )
-        return [_trade_record(row) for row in rows]
-
-
-def latest_valuations(trade_ids: list[str]) -> dict[str, dict]:
+def latest_valuations(session, trade_ids: list[str]) -> dict[str, dict]:
     if not trade_ids:
         return {}
-    with session_scope() as session:
-        rows = (
-            session.query(Valuation)
-            .filter(Valuation.trade_id.in_([uuid.UUID(trade_id) for trade_id in trade_ids]))
-            .order_by(Valuation.trade_id, Valuation.valuation_time.desc())
-            .distinct(Valuation.trade_id)
-            .all()
+    rows = (
+        session.query(Valuation)
+        .filter(Valuation.trade_id.in_([uuid.UUID(trade_id) for trade_id in trade_ids]))
+        .order_by(Valuation.trade_id, Valuation.valuation_time.desc())
+        .distinct(Valuation.trade_id)
+        .all()
+    )
+    return {str(row.trade_id): valuation_fields(row) for row in rows}
+
+
+def valuation_history(session, trade_id: str, limit: int = 100) -> list[dict]:
+    rows = (
+        session.query(Valuation)
+        .filter(Valuation.trade_id == uuid.UUID(trade_id))
+        .order_by(Valuation.valuation_time.desc())
+        .limit(limit)
+        .all()
+    )
+    return [valuation_fields(row) for row in rows]
+
+
+def audit_logs(session, trade_id: str, limit: int = 100) -> list[dict]:
+    rows = (
+        session.query(AuditLog)
+        .filter(AuditLog.entity_id == trade_id)
+        .order_by(AuditLog.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "created_at": a.created_at,
+            "service_name": a.service_name,
+            "event_type": a.event_type,
+            "severity": a.severity,
+            "message": a.message,
+        }
+        for a in rows
+    ]
+
+
+def book_counts(session):
+    rows = (
+        session.query(
+            Book.book_id, Book.name,
+            func.count(Trade.trade_id).filter(Trade.status == "ACTIVE"),
+            func.count(Trade.trade_id).filter(Trade.status == "CLOSED"),
         )
-        return {str(row.trade_id): _valuation_record(row) for row in rows}
+        .outerjoin(Trade, Trade.book_id == Book.book_id)
+        .group_by(Book.book_id)
+        .order_by(Book.name)
+    )
+    return [
+        {"book_id": str(book_id), "name": name, "active_trades": active, "closed_trades": closed}
+        for book_id, name, active, closed in rows
+    ]
 
 
-def closed_trade_totals():
-    with session_scope() as session:
-        return closed_totals(session)
+def _rates(session):
+    spot = MarketDataSpotPrice
+    rows = session.query(spot.provider, spot.symbol, spot.mid, spot.provider_timestamp).filter(
+        spot.provider.in_(OFFICIAL_FIXING_PROVIDERS), spot.asset_class == "FX",
+    )
+    return official_rates(rows)
 
 
-def valuation_history(trade_id: str, limit: int = 100) -> list[dict]:
-    with session_scope() as session:
-        rows = (
-            session.query(Valuation)
-            .filter(Valuation.trade_id == uuid.UUID(trade_id))
-            .order_by(Valuation.valuation_time.desc())
-            .limit(limit)
-            .all()
-        )
-        return [_valuation_record(row) for row in rows]
-
-
-def audit_logs(trade_id: str, limit: int = 100) -> list[dict]:
-    with session_scope() as session:
-        rows = (
-            session.query(AuditLog)
-            .filter(AuditLog.entity_id == trade_id)
-            .order_by(AuditLog.created_at.desc())
-            .limit(limit)
-            .all()
-        )
-        return [
-            {
-                "created_at": a.created_at,
-                "service_name": a.service_name,
-                "event_type": a.event_type,
-                "severity": a.severity,
-                "message": a.message,
+def book_snapshot(*, include_rates):
+    # Reading across two commits could count the same trade as both active and closed.
+    with snapshot_session() as session:
+        books = {
+            str(book.book_id): {
+                "book_id": str(book.book_id),
+                "name": book.name,
+                "expected_asset_class": book.expected_asset_class,
+                "is_active": book.is_active,
+                "active": [],
+                "closed": [],
             }
-            for a in rows
-        ]
-
-
-def book_counts():
-    with session_scope() as session:
-        rows = (
-            session.query(
-                Book.book_id, Book.name,
-                func.count(Trade.trade_id).filter(Trade.status == "ACTIVE"),
-                func.count(Trade.trade_id).filter(Trade.status == "CLOSED"),
-            )
-            .outerjoin(Trade, Trade.book_id == Book.book_id)
-            .group_by(Book.book_id)
-            .order_by(Book.name)
-        )
-        return [
-            {"book_id": str(book_id), "name": name, "active_trades": active, "closed_trades": closed}
-            for book_id, name, active, closed in rows
-        ]
-
-
-def list_books() -> list[dict]:
-    with session_scope() as session:
-        rows = session.query(Book).order_by(Book.created_at).all()
-        return [
-            {
-                "book_id": str(b.book_id),
-                "name": b.name,
-                "expected_asset_class": b.expected_asset_class,
-                "is_active": b.is_active,
-            }
-            for b in rows
-        ]
+            for book in session.query(Book).order_by(Book.created_at)
+        }
+        for trade in active_trades(session):
+            books[trade.book_id]["active"].append(trade)
+        for row in closed_totals(session):
+            books[row["book_id"]]["closed"].append(row)
+        rates = _rates(session) if include_rates else {}
+    return list(books.values()), rates

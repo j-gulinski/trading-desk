@@ -21,7 +21,7 @@ def alpha_beta(book_returns, benchmark_returns, minimum_observations=MINIMUM_OBS
     book_variance = sum((value - mean_book) ** 2 for value in book_returns) / observations
     covariance = sum(
         (book_value - mean_book) * (benchmark_value - mean_benchmark)
-        for book_value, benchmark_value in zip(book_returns, benchmark_returns)
+        for book_value, benchmark_value in zip(book_returns, benchmark_returns, strict=True)
     ) / observations
     beta = covariance / benchmark_variance
     return {

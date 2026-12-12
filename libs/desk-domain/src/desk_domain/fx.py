@@ -1,28 +1,8 @@
 from decimal import Context, Decimal
 
-from desk_runtime.db import session_scope
-from desk_domain.models import MarketDataSpotPrice
 from desk_domain.providers import ECB, NBP, OFFICIAL_FIXING_PROVIDERS
 
 _RATE_DIGITS = Context(prec=8)
-
-
-def load_official_rates():
-    with session_scope() as session:
-        rows = (
-            session.query(
-                MarketDataSpotPrice.provider,
-                MarketDataSpotPrice.symbol,
-                MarketDataSpotPrice.mid,
-                MarketDataSpotPrice.provider_timestamp,
-            )
-            .filter(
-                MarketDataSpotPrice.provider.in_(OFFICIAL_FIXING_PROVIDERS),
-                MarketDataSpotPrice.asset_class == "FX",
-            )
-            .all()
-        )
-    return official_rates(rows)
 
 
 def official_rates(rows):
