@@ -67,5 +67,19 @@ binds to loopback. Use a separate Compose project and volume for experiments.
 - [Provider inputs](docs/architecture.md#provider-inputs) · [HTTP and event contracts](docs/api.md)
 - [Python design decisions](docs/architecture.md#design-decisions-in-python) · [Development, checks and troubleshooting](docs/development.md)
 
-The [indicator package](services/strategy-service/src/strategy_service/indicators) has tests
-and no running service. There is no automated execution.
+## Strategies
+
+The [strategy package](services/strategy-service/src/strategy_service/strategies) imports
+five classes that register by name with `@register`. The [registry](services/strategy-service/src/strategy_service/strategies/registry.py)
+provides `catalog()` to list their parameters, types and defaults.
+`create_strategy(type, params)` validates the parameters and creates a fresh instance.
+
+| Type | Defaults | Enter LONG (reason) | Exit to FLAT (reason) | Initial WAIT bars |
+| --- | --- | --- | --- | ---: |
+| `sma_crossover` | fast 20, slow 50 | fast SMA > slow SMA (`SMA_FAST_ABOVE_SLOW`) | fast SMA ≤ slow SMA (`SMA_FAST_NOT_ABOVE_SLOW`) | 49 |
+| `ema_crossover` | fast 12, slow 26 | fast EMA > slow EMA (`EMA_FAST_ABOVE_SLOW`) | fast EMA ≤ slow EMA (`EMA_FAST_NOT_ABOVE_SLOW`) | 25 |
+| `donchian_breakout` | window 20 | close > previous high (`DONCHIAN_PRICE_ABOVE_UPPER`) | close < previous low (`DONCHIAN_PRICE_BELOW_LOWER`) | 20 |
+| `bollinger_reversion` | window 20, k 2 | close < lower band (`BOLLINGER_PRICE_BELOW_LOWER`) | close > middle band (`BOLLINGER_PRICE_ABOVE_MID`) | 19 |
+| `rsi_reversion` | window 14, oversold 30, exit_at 50 | RSI < oversold (`RSI_BELOW_OVERSOLD`) | RSI > exit_at (`RSI_ABOVE_EXIT`) | 14 |
+
+K
