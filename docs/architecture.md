@@ -185,9 +185,9 @@ A provider error or exhausted budget can delay an update. A position keeps its o
 Gunicorn `gthread`, one worker per service, configurable thread pools and a five-second SSE
 heartbeat. The September 2026 measurements below predate the current order queue and gateway.
 
-**What changed on WSGI.** A Books sample tested HTTP overhead, a 50 ms downstream wait, CPU,
+**What changed on WSGI.** A [Books sample](../benchmark/results/summary.md) tested HTTP overhead, a 50 ms downstream wait, CPU,
 PostgreSQL and requests alongside open streams. `oha` used 1–200 concurrent requests, 10 s of
-warm-up and 30 s of measurement. The server comparison below used one run per configuration.
+warm-up and 30 s of measurement. The [thread comparison](../benchmark/results/threads-check/summary.md) used one run per configuration.
 The first row comes from the sample. The other rows come from the running services.
 
 | Measurement | Before · wsgiref | After · Gunicorn |
@@ -200,24 +200,59 @@ The first row comes from the sample. The other rows come from the running servic
 Gunicorn used 10–13 MB more per container. A disconnected stream released its thread within
 five seconds. Each connected stream still occupies a thread.
 
-**Would ASGI help?** Separate one-worker test apps compared Bottle/Gunicorn with FastAPI/Uvicorn
-on an Apple M3 in Docker. PostgreSQL held one million positions. Each flow ran in isolation.
-The table shows median results from three runs after a 10 s warm-up plus one refresh cycle for
-market data. Measurements lasted 30 s for orders and streams and 60 s for market data.
+### Part 2 experiment and decision criteria
 
-| Target workload | Budget | WSGI | ASGI |
-|---|---|---:|---:|
-| 10,000 symbols every 5 s, simulated 200 ms provider | ≥98% on time, quote age p95 ≤6 s | 100%, 4.76 s | 100%, 4.76 s |
-| 50 concurrent order inserts with position updates | transaction p95 ≤500 ms | 85 ms | 96.8 ms |
-| 200 subscribers, 50 valuations/s each | delivery p95 ≤1 s | 6.52 ms | 6.74 ms |
+Could FastAPI meet a target that Gunicorn missed, or meet the same target with less CPU?
+We [recorded the criteria](decision_criteria.md#part-2-the-desks-core-flows) before the
+[measured runs](../benchmark/README.md#experiment-history). After smoke tests, we replaced
+fixed percentage thresholds with the observed variation between runs. A shared `httpx`
+pool proved expensive in both variants, so each used its own HTTP client.
 
-Both met every target. The async stack saved about 0.2 CPU cores across refresh and delivery,
-but used 41% more CPU per order. At 200 concurrent orders, p95 reached 617 ms on ASGI and
-147 ms on WSGI. The savings did not justify porting 22 endpoints. Revisit if stream demand
-or concurrency changes. For today's queue, measure POST to 202 and POST to first valuation
-separately. The transaction benchmark excludes both the queue and the downstream valuation.
+Both samples ran in Docker on an Apple M3 with one worker on a dedicated CPU,
+15 database connections and one million positions across 100 books. Bottle on Gunicorn
+used 40 request threads plus one per stream, `urllib3` and synchronous database calls.
+FastAPI on Uvicorn used `aiohttp` and asynchronous database calls. Both allowed 1,250
+concurrent requests to a simulated provider with a fixed 200 ms delay.
 
-[Full report and commands](https://github.com/j-gulinski/trading-desk/blob/804ba0f770bbff60b66e18eb8d1e9fe3dc2f551e/docs/report.md) · [Decision criteria](https://github.com/j-gulinski/trading-desk/blob/804ba0f770bbff60b66e18eb8d1e9fe3dc2f551e/docs/decision_criteria.md) · [Thread results](https://github.com/j-gulinski/trading-desk/blob/804ba0f770bbff60b66e18eb8d1e9fe3dc2f551e/benchmark/results/threads-check/summary.md) · [Core results and ranges](https://github.com/j-gulinski/trading-desk/blob/804ba0f770bbff60b66e18eb8d1e9fe3dc2f551e/benchmark/results/core/summary.md)
+The [runner](../benchmark/run_core.sh) alternated servers at each load, starting a fresh
+server for each measurement. Each flow ran in isolation. After 10 s of warm-up plus
+one refresh cycle for market data, measurements lasted 60 s for market data and 30 s
+for orders and streams.
+
+| Flow | Loads (target in bold) | Budget |
+|---|---|---|
+| Refresh 10,000 symbols every T seconds | 10 / **5** / 2 s | ≥98% of scheduled refreshes completed, quote age p95 ≤ T + 1 s |
+| Insert an order and update its position in one transaction | 10 / **50** / 200 concurrent requests | Transaction p95 ≤500 ms |
+| Send 50 valuations per second to each subscriber | 50 / **200** / 500 subscribers | Delivery p95 ≤1 s |
+
+The [analysis](../benchmark/analyze_core.py) used the median of three runs. An error rate
+above 1% failed the budget. A flow earned **GO** if only FastAPI met the target, or if both
+met it and FastAPI saved more CPU per operation than the larger of the two run-to-run
+ranges (maximum minus minimum). All other outcomes meant **NO-GO**.
+
+### Results and server choice
+
+Both stacks met all three targets. CPU changes below compare FastAPI with Gunicorn at
+the target load, using unrounded medians.
+
+| Flow | Gunicorn | FastAPI | CPU per operation | Rule |
+|---|---:|---:|---:|---|
+| Market data | 100%, 4.76 s | 100%, 4.76 s | −33% | GO |
+| Order entry | 85.0 ms | 96.8 ms | +41% | NO-GO |
+| Valuation delivery | 6.52 ms | 6.74 ms | −50% | GO |
+
+**Why keep Gunicorn?** Market data and valuation delivery qualified for a partial
+migration. Together their measured savings amounted to about 0.2 CPU cores. That saving
+did not justify porting 22 endpoints and maintaining two frameworks. Orders cost more
+CPU on FastAPI. At 200 concurrent orders, p95 reached 617 ms on FastAPI and 147 ms on
+Gunicorn, exceeding the 500 ms budget on FastAPI alone.
+
+Revisit the decision if refresh or subscriber demand grows. The samples kept quotes and
+valuations in memory and measured each flow separately. The order test excluded queueing
+and downstream valuation. For today's desk, measure POST to 202 and POST to first
+valuation separately.
+
+[Reproduce the experiment](../benchmark/README.md) · [Measurements and ranges](../benchmark/results/core/summary.md) · [Original report](report.md) · [PDF](report.pdf)
 
 ## What would change before real execution?
 

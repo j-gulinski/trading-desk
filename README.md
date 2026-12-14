@@ -63,7 +63,7 @@ binds to loopback. Use a separate Compose project and volume for experiments.
 ## Explore the code
 
 - [Pricing conventions](docs/architecture.md#pricing-conventions) · [Database diagram](docs/data-model.md)
-- [WSGI and ASGI measurements and server choice](docs/architecture.md#wsgi-and-asgi)
+- [Why we kept Gunicorn](docs/architecture.md#wsgi-and-asgi) · [WSGI and ASGI experiment](benchmark/README.md) · [Original report (PDF)](docs/report.pdf)
 - [Provider inputs](docs/architecture.md#provider-inputs) · [HTTP and event contracts](docs/api.md)
 - [Python design decisions](docs/architecture.md#design-decisions-in-python) · [Development, checks and troubleshooting](docs/development.md)
 
