@@ -8,9 +8,10 @@ import TradeSubmitted from './TradeSubmitted.jsx'
 import NumberField from './NumberField.jsx'
 import { useMarketFeedContext } from '../../providers/feedContext.js'
 import { useElapsedTime } from '../../hooks/useElapsedTime.js'
+import { useTradeOrder } from '../../hooks/useTradeOrder.js'
 import { useModelPreview } from '../../hooks/useModelPreview.js'
 import { usePolling } from '../../hooks/usePolling.js'
-import { apiGet, apiPost } from '../../services/apiClient.js'
+import { apiGet } from '../../services/apiClient.js'
 import { endpoints } from '../../services/endpoints.js'
 import { onWatchlistChange } from '../../services/watchlistEvents.js'
 import {
@@ -18,6 +19,7 @@ import {
   buildOpenTradeIntent,
   curveChoicesFor,
   newOpenTradeRequestId,
+  orderNoteOf,
   preferredQuoteProviderOf,
   providerQuotesOf,
   termCurrencyOf,
@@ -29,14 +31,13 @@ import {
   ackSummaryOf,
   hasTermField,
   isCustomTicket,
-  quantityLabelOf,
+  quantityErrorOf,
   selectedModelOf,
   submitActionOf,
-  ticketErrorsOf,
+  quoteErrorOf,
   ticketValueOf,
 } from '../../domain/ticket.js'
 import { bookSummariesOf } from '../../domain/books.js'
-import { describeApiError } from '../../domain/apiErrors.js'
 import { assetClassLabel } from '../../domain/catalogue.js'
 import { formatAmount } from '../../domain/formatting.js'
 import { quantityUnitLabelOf, unitLabelOf } from '../../domain/marketFormat.js'
@@ -72,7 +73,7 @@ function FieldError({ id, message }) {
 
 function ExecutionFields({
   schema,
-  assetClass,
+  quantityUnit,
   side,
   quantityText,
   quantityError,
@@ -94,6 +95,7 @@ function ExecutionFields({
                 key={option}
                 type="button"
                 className="panel-form__side-button"
+                data-side={option}
                 aria-pressed={side === option}
                 onClick={() => onSideChange(option)}
               >
@@ -106,7 +108,7 @@ function ExecutionFields({
       {showQuantity && (
         <div className="panel-form__field">
           <label className="panel-form__label" htmlFor="new-trade-quantity">
-            {quantityLabelOf(schema, assetClass)}
+            {quantityUnit?.toUpperCase() ?? 'QUANTITY'}
           </label>
           <NumberField
             id="new-trade-quantity"
@@ -120,13 +122,6 @@ function ExecutionFields({
       )}
     </div>
   )
-}
-
-function without(errors, fields) {
-  if (!fields.some((field) => errors[field] != null)) return errors
-  const next = { ...errors }
-  fields.forEach((field) => delete next[field])
-  return next
 }
 
 function resolveCurveField(next, curves, currency, assetClass) {
@@ -148,11 +143,11 @@ export default function NewTradePanel({ onClose }) {
   const [quantityText, setQuantityText] = useState('')
   const [termValues, setTermValues] = useState({})
   const [staleCurveAcknowledged, setStaleCurveAcknowledged] = useState(false)
-  const [errors, setErrors] = useState({})
-  const [pending, setPending] = useState(false)
   const [submitError, setSubmitError] = useState(null)
   const [ack, setAck] = useState(null)
-  const [requestId, setRequestId] = useState(newOpenTradeRequestId)
+  const order = useTradeOrder(newOpenTradeRequestId)
+  // The confirmation of the held order, built from the inputs it was first sent with.
+  const [heldConfirmation, setHeldConfirmation] = useState(null)
   const booksRequest = usePolling(
     ({ signal }) => apiGet(endpoints.books.list, { signal }),
     { intervalMs: null },
@@ -215,7 +210,6 @@ export default function NewTradePanel({ onClose }) {
     if (options.some((option) => option.symbol === symbol)) return
     setSymbol(options.length === 1 ? options[0].symbol : '')
     setProviderChoice('')
-    setErrors((current) => without(current, ['instrument', 'provider']))
   }, [catalog, modelPriced, options, schema, selectedBook, symbol])
 
   const underlyingChoices = useMemo(
@@ -235,7 +229,6 @@ export default function NewTradePanel({ onClose }) {
       return next
     })
     setProviderChoice('')
-    setErrors((current) => without(current, ['provider', 'preview']))
   }, [currentUnderlying, schema, underlyingChoices, underlyingField])
 
   const quotes = providerQuotesOf({
@@ -251,11 +244,17 @@ export default function NewTradePanel({ onClose }) {
   const trimmed = quantityText.trim()
   const quantity = fixedQuantity ?? (trimmed === '' ? null : Number(trimmed))
   const termsComplete = termFormComplete(schema, termValues)
-  const previewReady = modelPriced && termsComplete && (!needsQuote || quote?.tradeable === true)
+  const quoteSymbol = modelPriced ? currentUnderlying : symbol
+  // A spot ticket still shows the price of a selected stale quote; submit is gated by its state.
+  const previewReady = schema != null && (modelPriced
+    ? termsComplete && (!needsQuote || quote?.tradeable === true)
+    : Boolean(symbol) && quote?.price != null)
+  const quantityError = quantityErrorOf(schema, quantity)
+  const previewQuantity = quantityError ? null : quantity
   const expectedMarketRevisions = {
     spot: needsQuote && quote != null ? {
       provider: quote.provider,
-      symbol: currentUnderlying,
+      symbol: quoteSymbol,
       provider_timestamp: quote.providerTimestamp,
       received_at: quote.receivedAt,
     } : null,
@@ -265,36 +264,35 @@ export default function NewTradePanel({ onClose }) {
       received_at: feedCurves[termValues.discount_curve].receivedAt,
     } : null,
   }
-  const previewRequestKey = JSON.stringify({
+  const previewInputKey = JSON.stringify({
     assetClass,
+    symbol: modelPriced ? null : symbol,
     provider,
-    termValues,
-    underlyingQuotePrice: needsQuote ? quote?.price ?? null : null,
-    expectedMarketRevisions,
+    termValues: modelPriced ? termValues : null,
+    side: effectiveSide,
+    quantity: previewQuantity,
   })
-  const { preview, previewError, previewLoading } = useModelPreview({
+  const { preview, previewError, previewLoading, previewRefreshing } = useModelPreview({
     enabled: previewReady,
-    requestKey: previewRequestKey,
+    inputKey: previewInputKey,
+    marketKey: JSON.stringify(expectedMarketRevisions),
     buildBody: () => ({
       asset_class: assetClass,
-      symbol: assetClass,
-      terms: termValues,
+      symbol: modelPriced ? assetClass : symbol,
+      ...(modelPriced ? { terms: termValues } : {}),
       market_data_provider: provider || undefined,
+      side: effectiveSide,
+      ...(previewQuantity != null ? { quantity: previewQuantity } : {}),
       expected_market_revisions: expectedMarketRevisions,
     }),
   })
   const previewPrice = preview?.price ?? null
   const valueCurrency = modelPriced ? termCurrency : quote?.currency ?? null
 
-  function clearErrors(fields) {
-    setErrors((current) => without(current, fields))
-  }
-
   function selectBook(nextBookId) {
     setBookId(nextBookId)
     setProviderChoice('')
     setQuantityText('')
-    setErrors({})
     setTermValues({})
     setStaleCurveAcknowledged(false)
     setSubmitError(null)
@@ -307,23 +305,10 @@ export default function NewTradePanel({ onClose }) {
     setSymbol(nextOptions.length === 1 ? nextOptions[0].symbol : '')
   }
 
-  function selectProvider(nextProvider) {
-    setProviderChoice(nextProvider)
-    clearErrors(['provider'])
-  }
-
   function resetTicket() {
-    setBookId('')
-    setSymbol('')
-    setSide('BUY')
-    setProviderChoice('')
-    setQuantityText('')
-    setTermValues({})
-    setStaleCurveAcknowledged(false)
-    setErrors({})
-    setSubmitError(null)
+    selectBook('')
     setAck(null)
-    setRequestId(newOpenTradeRequestId())
+    order.reset()
   }
 
   function setTerm(name, value) {
@@ -334,120 +319,96 @@ export default function NewTradePanel({ onClose }) {
         const chosen = curves.find((curve) => curve.curve_name === value)
         if (chosen != null) next.settlement_currency = chosen.currency
       }
-      if (underlyingField && name === underlyingField) {
-        delete next.settlement_currency
-        const modelName = next.model ?? schema?.default_model
-        const model = (schema?.models ?? []).find((item) => item.name === modelName)
-        if (model?.needs_curve) {
-          const entry = (catalog ?? []).find((item) => item.symbol === value)
-          resolveCurveField(next, curves, entry?.currency ?? null, assetClass)
-        } else {
-          delete next.discount_curve
-        }
-      }
-      if (name === 'settlement_currency') {
-        const modelName = next.model ?? schema?.default_model
-        const model = (schema?.models ?? []).find((item) => item.name === modelName)
-        if (model == null || model.needs_curve) {
-          resolveCurveField(next, curves, value, assetClass)
-        }
+      if (name === underlyingField) delete next.settlement_currency
+      if (name === underlyingField || name === 'settlement_currency' || name === 'model') {
+        if (selectedModelOf(schema, next)?.needs_curve === false) delete next.discount_curve
+        else resolveCurveField(next, curves, termCurrencyOf(schema, next, catalog), assetClass)
       }
       if (name === 'floating_rate_index_tenor' && next.discount_curve) {
         const chosen = curves.find((curve) => curve.curve_name === next.discount_curve)
         if (chosen?.index_tenor && chosen.index_tenor !== value) delete next.discount_curve
       }
-      if (name === 'model') {
-        const chosen = (schema?.models ?? []).find((model) => model.name === value)
-        if (chosen?.needs_curve) {
-          const currency = termCurrencyOf(schema, next, catalog)
-          resolveCurveField(next, curves, currency, assetClass)
-        } else {
-          delete next.discount_curve
-        }
-      }
       return next
     })
     if (underlyingField && name === underlyingField) setProviderChoice('')
-    clearErrors(['terms', 'preview'])
   }
 
-  const currentFormErrors = ticketErrorsOf({
-    bookId,
-    schema,
-    schemaError: optionsRequest.error,
-    symbol,
-    termsComplete,
-    staleCurves: selectedStaleCurves,
-    staleAcknowledged: staleCurveAcknowledged,
-    hasQuoteInstrument: quoteInstrument != null,
-    quote,
-    quantity,
-    previewPrice,
-    previewError,
-  })
-  const valid = Object.keys(currentFormErrors).length === 0
+  const valid = selectedBook != null && schema != null && previewPrice != null &&
+    quantityError == null && (!needsQuote || quote?.tradeable) &&
+    (selectedStaleCurves.length === 0 || staleCurveAcknowledged)
 
   async function handleSubmit(event) {
     event.preventDefault()
-    setErrors(currentFormErrors)
+    if (order.held != null) {
+      await sendOrder(order.held, heldConfirmation)
+      return
+    }
     if (!valid) return
 
-    setPending(true)
-    setSubmitError(null)
-    try {
-      const intent = modelPriced
-        ? buildCurveTradeIntent({
-            clientRequestId: requestId,
-            bookId,
-            assetClass,
-            side: effectiveSide,
-            quantity,
-            terms: termValues,
-            currency: termCurrency,
-            provider: needsQuote ? provider : null,
-            previewPrice,
-            staleCurveAcknowledged,
-          })
-        : buildOpenTradeIntent({
-            clientRequestId: requestId,
-            bookId,
-            assetClass,
-            symbol,
-            side: effectiveSide,
-            quantity,
-            quote,
-          })
-      const opened = await apiPost(endpoints.tradeAction.submit, intent)
-      setAck({
-        tradeId: opened?.trade_id ?? null,
-        summary: ackSummaryOf({
-          schema,
-          side: intent.side,
+    const intent = modelPriced
+      ? buildCurveTradeIntent({
+          clientRequestId: order.requestId,
+          bookId,
+          assetClass,
+          side: effectiveSide,
           quantity,
-          symbol: intent.symbol ?? null,
           terms: termValues,
           currency: termCurrency,
-        }),
-        provider: modelPriced ? (needsQuote ? provider || null : null) : quote.provider,
-        modelPriced,
-      })
-      setRequestId(newOpenTradeRequestId())
-    } catch (err) {
-      setSubmitError(
-        describeApiError(err, {
-          service: 'Trade action service',
-          outcome: 'the trade was not submitted.',
-        }),
-      )
-    } finally {
-      setPending(false)
+          provider: needsQuote ? provider : null,
+          previewPrice,
+          staleCurveAcknowledged,
+        })
+      : buildOpenTradeIntent({
+          clientRequestId: order.requestId,
+          bookId,
+          assetClass,
+          symbol,
+          side: effectiveSide,
+          quantity,
+          quote,
+          previewPrice,
+        })
+    const confirmation = {
+      summary: ackSummaryOf({
+        schema,
+        side: intent.side,
+        quantity,
+        symbol: intent.symbol ?? null,
+        terms: termValues,
+        currency: termCurrency,
+      }),
+      provider: modelPriced ? (needsQuote ? provider || null : null) : quote.provider,
+      modelPriced,
+      optionCurrency: schema.ticket_kind === 'premium' ? termCurrency : null,
     }
+    setHeldConfirmation(confirmation)
+    await sendOrder(intent, confirmation)
   }
 
-  const providerError = errors.provider ?? (
-    quote != null && !quote.tradeable ? currentFormErrors.provider : null
-  )
-  const submitLabel = submitActionOf({ side: effectiveSide, valid })
+  async function sendOrder(intent, confirmation) {
+    setSubmitError(null)
+    const outcome = await order.send(intent)
+    if (outcome == null) return
+    if (outcome.status !== 'EXECUTED') {
+      setSubmitError(orderNoteOf(outcome))
+      return
+    }
+    const fill = outcome.result?.executed_price
+    const summary = confirmation.optionCurrency && fill != null
+      ? `${confirmation.summary} · filled at ${formatAmount(Number(fill), 4)} ${confirmation.optionCurrency}/share`
+      : confirmation.summary
+    setAck({ ...confirmation, summary, tradeId: outcome.result?.trade_id ?? null })
+  }
+
+  function startNewOrder() {
+    order.reset()
+    setSubmitError(null)
+  }
+
+  const providerError = needsQuote && quoteInstrument ? quoteErrorOf(quote, quotes) : null
+  const orderHeld = order.held != null
+  const submitLabel = orderHeld ? 'Retry same order' : submitActionOf(effectiveSide, termValues, symbol)
+  const quantityUnit = quantityUnitLabelOf({ symbol, assetClass, currency: valueCurrency, schema })
   const showTicket = selectedBook != null && schema != null
   const ticketValue = showTicket
     ? ticketValueOf({
@@ -455,41 +416,29 @@ export default function NewTradePanel({ onClose }) {
         schema,
         terms: termValues,
         side: effectiveSide,
-        quantity,
         quote,
         preview,
         curve: selectedCurve,
         currency: valueCurrency,
         unitLabel,
-        quantityUnit: quantityUnitLabelOf({ symbol, assetClass, currency: valueCurrency }),
+        quantityUnit,
         volatility: selectedModel?.defaults?.volatility ?? schema.defaults?.volatility ?? 0,
         now,
       })
     : null
   const valuePlaceholder = modelPriced
-    ? termsComplete
-      ? needsQuote && quote?.tradeable !== true
-        ? 'Waiting for a usable underlying quote'
-        : 'Waiting for the model value'
-      : 'Complete the contract terms to see the model value'
-    : symbol === ''
-      ? 'Pick an instrument to see the execution price'
-      : quotes.length === 0
-        ? 'No price source is available for this instrument'
-        : 'Pick a price source'
+    ? 'Complete the terms and select a usable price source if required.'
+    : symbol ? 'Waiting for a price' : 'Pick an instrument to see the execution price'
   const ticketLoading = booksRequest.loading || optionsRequest.loading
   const executionFields = schema != null && selectedBook != null ? (
     <ExecutionFields
       schema={schema}
-      assetClass={assetClass}
+      quantityUnit={quantityUnit}
       side={effectiveSide}
       quantityText={quantityText}
-      quantityError={errors.quantity}
+      quantityError={trimmed ? quantityError : null}
       onSideChange={setSide}
-      onQuantityChange={(next) => {
-        setQuantityText(next)
-        clearErrors(['quantity'])
-      }}
+      onQuantityChange={setQuantityText}
     />
   ) : null
 
@@ -510,21 +459,28 @@ export default function NewTradePanel({ onClose }) {
     <SidePanel
       wide
       compact
-      eyebrow="TRADE ACTION"
       title="New trade"
-      subtitle={selectedBook?.name ?? 'Select a book to continue'}
       bodyClassName="new-trade-panel"
       dismissOnOutsideClick={false}
       onClose={onClose}
       footer={showTicket ? (
         <div className="new-trade-footer">
+          {!orderHeld && ticketValue.total != null && (
+            <div className="new-trade-footer__amount">
+              {schema.ticket_kind === 'premium' ? 'Est. premium' : 'Est. amount'}
+              {effectiveSide === 'BUY' ? ' to pay' : ' to receive'}
+              <strong>{ticketValue.total}</strong>
+            </div>
+          )}
           <button
             type="submit"
             form="new-trade-form"
             className="panel-form__submit"
-            disabled={pending || !valid}
+            disabled={order.phase != null || (!orderHeld && !valid)}
           >
-            {pending ? 'Submitting…' : submitLabel}
+            {order.phase === 'SENDING'
+              ? 'Submitting…'
+              : order.phase === 'ACCEPTED' ? orderNoteOf({ status: 'ACCEPTED' }) : submitLabel}
           </button>
         </div>
       ) : null}
@@ -532,134 +488,136 @@ export default function NewTradePanel({ onClose }) {
       {ticketLoading ? (
         <LoadingSkeleton variant="panel" rows={8} label="Loading new trade inputs" />
       ) : <form id="new-trade-form" className="panel-form__form" onSubmit={handleSubmit} noValidate>
-        <div className="panel-form__book-row">
-          <div className="panel-form__field panel-form__field--wide">
-            <label className="panel-form__label" htmlFor="new-trade-book">BOOK</label>
-            <select
-              id="new-trade-book"
-              className="panel-form__select"
-              value={bookId}
-              aria-invalid={errors.book != null}
-              aria-describedby={errors.book ? 'new-trade-book-error' : undefined}
-              onChange={(event) => selectBook(event.target.value)}
-            >
-              <option value="">{books == null ? 'Books unavailable' : 'Select book…'}</option>
-              {bookList.map((book) => (
-                <option key={book.id} value={book.id}>
-                  {book.name} · {assetClassLabel(book.assetClass, schemas)}
-                </option>
-              ))}
-            </select>
-            <FieldError
-              id="new-trade-book-error"
-              message={booksRequest.error ? 'Books service unavailable — could not load books.' : errors.book}
-            />
-          </div>
-        </div>
-
-        {selectedBook != null && schema == null && (
-          <TicketNote>
-            {ticketSchemaNote(assetClass, optionsRequest.error, schemas)}
-          </TicketNote>
-        )}
-
-        {showTicket && !modelPriced && (
-          <div className="panel-form__spot-layout">
-            <div className="panel-form__field">
-              <label className="panel-form__label" htmlFor="new-trade-instrument">INSTRUMENT</label>
+        <fieldset className="panel-form__fieldset" disabled={orderHeld}>
+          <div className="panel-form__book-row">
+            <div className="panel-form__field panel-form__field--wide">
+              <label className="panel-form__label" htmlFor="new-trade-book">BOOK</label>
               <select
-                id="new-trade-instrument"
+                id="new-trade-book"
                 className="panel-form__select"
-                value={symbol}
-                disabled={options.length === 0}
-                aria-invalid={errors.instrument != null}
-                aria-describedby={errors.instrument ? 'new-trade-instrument-error' : undefined}
-                onChange={(event) => {
-                  setSymbol(event.target.value)
-                  setProviderChoice('')
-                  clearErrors(['instrument', 'provider'])
-                }}
+                value={bookId}
+                onChange={(event) => selectBook(event.target.value)}
               >
-                <option value="">{options.length === 0 ? 'No instrument' : 'Select instrument…'}</option>
-                {options.map((option) => (
-                  <option key={option.symbol} value={option.symbol}>{option.symbol}</option>
+                <option value="">{books == null ? 'Books unavailable' : 'Select book…'}</option>
+                {bookList.map((book) => (
+                  <option key={book.id} value={book.id}>
+                    {book.name} · {assetClassLabel(book.assetClass, schemas)}
+                  </option>
                 ))}
               </select>
-              <FieldError id="new-trade-instrument-error" message={errors.instrument} />
+              <FieldError
+                id="new-trade-book-error"
+                message={booksRequest.error ? 'Books service unavailable — could not load books.' : null}
+              />
             </div>
-            {executionFields}
+          </div>
+
+          {selectedBook != null && schema == null && (
+            <TicketNote>
+              {ticketSchemaNote(assetClass, optionsRequest.error, schemas)}
+            </TicketNote>
+          )}
+
+          {showTicket && !modelPriced && (
+            <div className="panel-form__spot-layout">
+              <div className="panel-form__field">
+                <label className="panel-form__label" htmlFor="new-trade-instrument">INSTRUMENT</label>
+                <select
+                  id="new-trade-instrument"
+                  className="panel-form__select"
+                  value={symbol}
+                  disabled={options.length === 0}
+                  onChange={(event) => {
+                    setSymbol(event.target.value)
+                    setProviderChoice('')
+                  }}
+                >
+                  <option value="">{options.length === 0 ? 'No instrument' : 'Select instrument…'}</option>
+                  {options.map((option) => (
+                    <option key={option.symbol} value={option.symbol}>{option.symbol}</option>
+                  ))}
+                </select>
+              </div>
+              {executionFields}
+            </div>
+          )}
+
+          {showTicket && modelPriced && (
+            <>
+              <TermFields
+                schema={schema}
+                values={termValues}
+                curves={curves}
+                marketCurves={feedCurves}
+                currency={termCurrency}
+                assetClass={assetClass}
+                onChange={setTerm}
+                executionFields={executionFields}
+              />
+              {selectedStaleCurves.length > 0 && (
+                <label className="panel-form__check">
+                  <input
+                    type="checkbox"
+                    checked={staleCurveAcknowledged}
+                    onChange={(event) => setStaleCurveAcknowledged(event.target.checked)}
+                  />
+                  {`Use ${selectedStaleCurves
+                    .map((curve) => curve.curve_name)
+                    .join(', ')} despite stale source dates`}
+                </label>
+              )}
+            </>
+          )}
+
+          {showTicket && !modelPriced && options.length === 0 && (
+            <TicketNote>
+              {watchlistNote(selectedBook.assetClass, optionsRequest.error, catalog, schemas)}
+            </TicketNote>
+          )}
+
+          {showTicket && needsQuote && quoteInstrument != null && (
+            <PriceSourcePicker
+              label={modelPriced ? 'SPOT SOURCE' : 'PRICE SOURCE'}
+              quotes={quotes}
+              selected={provider}
+              onSelect={setProviderChoice}
+            >
+              {hasTermField(schema, 'strike') && quote?.tradeable && Number.isFinite(quote.price) && (
+                <div className="panel-form__field-assist">
+                  <button
+                    type="button"
+                    className="panel-form__inline-action"
+                    onClick={() => setTerm('strike', String(quote.price))}
+                  >
+                    Use {formatAmount(quote.price, 2)} as strike
+                  </button>
+                </div>
+              )}
+              <FieldError id="new-trade-provider-error" message={providerError} />
+            </PriceSourcePicker>
+          )}
+
+          {ticketValue && (
+            <TicketValue
+              {...ticketValue}
+              loading={previewLoading}
+              refreshing={previewRefreshing}
+              placeholder={valuePlaceholder}
+              error={previewError}
+            />
+          )}
+        </fieldset>
+
+        {submitError && (
+          <div className="panel-form__submit-error" role="alert">
+            {submitError}
+            {orderHeld && order.phase == null && (
+              <button type="button" className="panel-form__inline-action" onClick={startNewOrder}>
+                Start new order
+              </button>
+            )}
           </div>
         )}
-
-        {showTicket && modelPriced && (
-          <>
-            <TermFields
-              schema={schema}
-              values={termValues}
-              curves={curves}
-              marketCurves={feedCurves}
-              currency={termCurrency}
-              assetClass={assetClass}
-              onChange={setTerm}
-              executionFields={executionFields}
-            />
-            {selectedStaleCurves.length > 0 && (
-              <label className="panel-form__check">
-                <input
-                  type="checkbox"
-                  checked={staleCurveAcknowledged}
-                  onChange={(event) => {
-                    setStaleCurveAcknowledged(event.target.checked)
-                    clearErrors(['terms'])
-                  }}
-                />
-                {`Use ${selectedStaleCurves
-                  .map((curve) => curve.curve_name)
-                  .join(', ')} despite stale source dates`}
-              </label>
-            )}
-            <FieldError id="new-trade-terms-error" message={errors.terms} />
-          </>
-        )}
-
-        {showTicket && !modelPriced && options.length === 0 && (
-          <TicketNote>
-            {watchlistNote(selectedBook.assetClass, optionsRequest.error, catalog, schemas)}
-          </TicketNote>
-        )}
-
-        {ticketValue && (
-          <TicketValue
-            {...ticketValue}
-            loading={previewLoading}
-            placeholder={valuePlaceholder}
-            error={errors.preview}
-          />
-        )}
-
-        {showTicket && needsQuote && quoteInstrument != null && (
-          <PriceSourcePicker
-            label={modelPriced ? 'UNDERLYING PRICE SOURCE' : 'PRICE SOURCE'}
-            quotes={quotes}
-            selected={provider}
-            onSelect={selectProvider}
-          >
-            {hasTermField(schema, 'strike') && quote?.tradeable && Number.isFinite(quote.price) && (
-              <div className="panel-form__field-assist">
-                <button
-                  type="button"
-                  className="panel-form__inline-action"
-                  onClick={() => setTerm('strike', String(quote.price))}
-                >
-                  Use {formatAmount(quote.price, 2)} as strike
-                </button>
-              </div>
-            )}
-            <FieldError id="new-trade-provider-error" message={providerError} />
-          </PriceSourcePicker>
-        )}
-
-        {submitError && <div className="panel-form__submit-error" role="alert">{submitError}</div>}
       </form>}
     </SidePanel>
   )

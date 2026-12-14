@@ -197,9 +197,10 @@ export default function Books() {
 
       {activePanel === PANEL_ID.books && panel?.type === 'move' && target != null && (
         <MoveTradesPanel
+          key={target.id}
           book={target}
           targets={moveTargetsOf(allBooks, target)}
-          onAccepted={acknowledge}
+          onMoved={acknowledge}
           onClose={closeBooksPanel}
         />
       )}

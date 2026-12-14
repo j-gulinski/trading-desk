@@ -1,13 +1,12 @@
 import StatusPill from '../status/StatusPill.jsx'
 import {
-  formatAge,
   formatDelta,
   formatMarketSymbol,
   formatPercentDelta,
   marketLabelOf,
   unitLabelOf,
 } from '../../domain/marketFormat.js'
-import { formatClockTime, formatUnitPrice } from '../../domain/formatting.js'
+import { formatAge, formatClockTime, formatUnitPrice } from '../../domain/formatting.js'
 import { providerLabel } from '../../config/providers.js'
 import { classLabelOf } from '../../domain/catalogue.js'
 import {

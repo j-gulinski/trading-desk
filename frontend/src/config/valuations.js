@@ -98,3 +98,5 @@ export const VALUATION_COLUMNS = [
 export const DEFAULT_VALUATION_SORT = { column: 'unrealized', direction: 'desc' }
 
 export const VALUATION_FALLBACK_SORT = { column: 'trade', direction: 'asc' }
+
+export const VALUATION_LOAD_ERROR_MESSAGE = 'Could not load current valuations — retrying on reconnect.'

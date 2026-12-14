@@ -8,15 +8,20 @@ export default function TicketValue({
   unit,
   tone,
   loading,
+  refreshing,
   placeholder,
   pill,
-  total,
+  description,
   totalNote,
   assumptions,
   error,
 }) {
   return (
-    <section className="ticket-value" aria-live="polite">
+    <section
+      className={`ticket-value${refreshing ? ' ticket-value--refreshing' : ''}`}
+      aria-live="polite"
+      aria-busy={refreshing || loading ? 'true' : undefined}
+    >
       <div className="ticket-value__head">
         <span
           className={`ticket-value__label${hint ? ' ticket-value__label--hinted' : ''}`}
@@ -28,7 +33,7 @@ export default function TicketValue({
       </div>
       <div className="ticket-value__main">
         {loading ? (
-          <LoadingSkeleton variant="inline" label="Computing model value" />
+          <LoadingSkeleton variant="inline" label="Computing price" />
         ) : value != null ? (
           <>
             <strong className={tone ? `delta--${tone}` : undefined}>{value}</strong>
@@ -38,12 +43,8 @@ export default function TicketValue({
           <span className="ticket-value__placeholder">{placeholder}</span>
         )}
       </div>
-      {total != null && (
-        <div className="ticket-value__total">
-          <strong>{total}</strong>
-          {totalNote && <span>{totalNote}</span>}
-        </div>
-      )}
+      {totalNote && <span className="ticket-value__size">{totalNote}</span>}
+      {description && <span>{description}</span>}
       {assumptions.length > 0 && (
         <dl className="ticket-value__assumptions">
           {assumptions.map((item) => (

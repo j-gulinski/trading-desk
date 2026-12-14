@@ -1,18 +1,21 @@
+from datetime import datetime, timedelta, timezone
+
 import bottle
 from bottle import request, response
 
 from market_data_service import (
-    curve_service, feeds, quote_board, quote_service, symbol_search, watchlist,
+    curve_service, feeds, quote_board, quote_service, symbol_search,
+)
+from market_data_service.config import (
+    QUOTE_HISTORY_DEFAULT_LIMIT,
+    QUOTE_HISTORY_MAX_LIMIT,
+    QUOTE_HISTORY_RANGE_LIMIT,
 )
 from market_data_service.publisher import hub, last_event_id, stream_id
-from desk_domain import fx
+from desk_runtime.functions import utcnow
 from desk_runtime.http import json_error, json_response, query_flag, query_text, query_upper
 
 app = bottle.Bottle()
-
-QUOTE_HISTORY_DEFAULT_LIMIT = 60
-QUOTE_HISTORY_MAX_LIMIT = 200
-MINUTE_BARS_MAX_COUNT = 5000
 
 
 @app.route("/stream")
@@ -65,36 +68,48 @@ def get_curve_revision(provider, curve_name, as_of):
 
 @app.route("/quotes/<provider>/<symbol>/history")
 def get_quote_history(provider, symbol):
-    try:
-        limit = int(query_text("limit", QUOTE_HISTORY_DEFAULT_LIMIT))
-    except (TypeError, ValueError):
-        return json_error(
-            f"limit must be an integer between 1 and {QUOTE_HISTORY_MAX_LIMIT}", 400,
+    provider, symbol = provider.strip().upper(), symbol.strip().upper()
+    since_text = query_text("from")
+    if since_text is None:
+        try:
+            limit = int(query_text("limit", QUOTE_HISTORY_DEFAULT_LIMIT))
+        except (TypeError, ValueError):
+            return json_error(
+                f"limit must be an integer between 1 and {QUOTE_HISTORY_MAX_LIMIT}", 400,
+            )
+        if not 1 <= limit <= QUOTE_HISTORY_MAX_LIMIT:
+            return json_error(f"limit must be between 1 and {QUOTE_HISTORY_MAX_LIMIT}", 400)
+    else:
+        if query_text("limit") is not None:
+            return json_error("limit and from cannot be combined", 400)
+        since = _parse_instant(since_text)
+        if since is None:
+            return json_error(
+                "from must be an ISO-8601 instant with a UTC offset, e.g. 2026-12-11T20:00:00Z", 400,
+            )
+    if provider not in feeds.WIRED_PROVIDERS:
+        return json_error(f"unknown or unwired provider: {provider}", 404)
+    if since_text is None:
+        return json_response(
+            quote_service.get_quote_history(provider, symbol, limit, query_flag("raw"))
         )
-    if not 1 <= limit <= QUOTE_HISTORY_MAX_LIMIT:
-        return json_error(f"limit must be between 1 and {QUOTE_HISTORY_MAX_LIMIT}", 400)
-    history, error, status = quote_service.get_quote_history(
-        provider.strip().upper(), symbol.strip().upper(), limit, query_flag("raw"),
+    now = utcnow()
+    if since > now:
+        return json_error("from must not be in the future", 400)
+    if since < now - timedelta(minutes=QUOTE_HISTORY_RANGE_LIMIT):
+        return json_error(f"from must be within the last {QUOTE_HISTORY_RANGE_LIMIT} minutes", 400)
+    return json_response(
+        quote_service.get_quote_history_since(provider, symbol, since, now, query_flag("raw"))
     )
-    if error is not None:
-        return json_error(error, status)
-    return json_response(history)
 
 
-@app.route("/quotes/<provider>/<symbol>/bars/ensure", method="POST")
-def ensure_minute_bars(provider, symbol):
+def _parse_instant(text):
+    """An ISO-8601 time with an explicit offset, in UTC; None for anything else."""
     try:
-        count = int(query_text("count", ""))
-    except (TypeError, ValueError):
-        return json_error(f"count must be an integer between 1 and {MINUTE_BARS_MAX_COUNT}", 400)
-    if not 1 <= count <= MINUTE_BARS_MAX_COUNT:
-        return json_error(f"count must be between 1 and {MINUTE_BARS_MAX_COUNT}", 400)
-    result, error, status = quote_service.ensure_minute_bars(
-        provider.strip().upper(), symbol.strip().upper(), count,
-    )
-    if error is not None:
-        return json_error(error, status)
-    return json_response(result)
+        instant = datetime.fromisoformat(text)
+        return None if instant.tzinfo is None else instant.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
 
 
 @app.route("/watchlist")
@@ -121,14 +136,6 @@ def delete_watchlist(symbol):
     if error is not None:
         return json_error(error, status)
     return json_response(result)
-
-
-@app.route("/fx/rates")
-def get_fx_rates():
-    to_currency = query_upper("to", "")
-    if not watchlist.CURRENCY_PATTERN.match(to_currency):
-        return json_error("to must be a 3-letter ISO currency code", 400)
-    return json_response({"to": to_currency, "rates": fx.rates_to(to_currency)})
 
 
 @app.route("/symbols/search")

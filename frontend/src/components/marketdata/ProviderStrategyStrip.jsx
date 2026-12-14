@@ -3,14 +3,14 @@ import { providerLabel, PROVIDER_STATUS_LEVELS } from '../../config/providers.js
 import StatusPill from '../status/StatusPill.jsx'
 
 export default function ProviderStrategyStrip({ providers, now, snapshotAtMs }) {
-  const wired = (Array.isArray(providers) ? providers : []).filter(
-    (provider) => provider.wired && provider.runtime && provider.group === 'QUOTE',
+  const feeds = (Array.isArray(providers) ? providers : []).filter(
+    (provider) => provider.runtime && provider.group === 'QUOTE',
   )
-  if (wired.length === 0) return null
+  if (feeds.length === 0) return null
 
   return (
     <ul className="provider-strategy" aria-label="Current provider poll strategies">
-      {wired.map(({ provider, runtime }) => {
+      {feeds.map(({ provider, runtime }) => {
         const elapsedMs = Number.isFinite(snapshotAtMs) ? Math.max(0, now - snapshotAtMs) : 0
         const schedule = providerScheduleText({ runtime }, elapsedMs)
         return (

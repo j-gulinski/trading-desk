@@ -7,7 +7,6 @@
 #   STREAM_VARIANTS="bottle-wsgiref bottle-threads-256 fastapi-async"
 set -euo pipefail
 cd "$(dirname "$0")"
-export COMPOSE_FILE=infra/compose.yml
 
 DURATION=${DURATION:-30}
 WARMUP=${WARMUP:-10}
@@ -41,14 +40,13 @@ measure() {  # name, variant, concurrency, path, extra oha arguments
   echo "$name"
 }
 
-docker compose up -d --build
+source infra/prepare.sh
+docker compose up -d --no-build
 mkdir -p "$RESULTS"
 wait_for http://stub:9000/delay/1
 for variant in $VARIANTS; do wait_for "http://$variant:8000/health"; done
 
-if wanted s2; then
-  load "$DURATION" 200 http://stub:9000/delay/50 > "$RESULTS/stub_c200.json"
-fi
+load "$DURATION" 200 http://stub:9000/delay/50 > "$RESULTS/stub_c200.json"
 
 for run in $(seq "$RUNS"); do
   for scenario in s1 s2 s3 s4; do
@@ -71,10 +69,11 @@ for run in $(seq "$RUNS"); do
     wanted s5 || break
     for variant in $STREAM_VARIANTS; do
       name="${variant}_s5_streams${streams}_run${run}"
-      docker compose exec -d loadgen python tools/hold_streams.py "http://$variant:8000/stream" "$streams" "$RESULTS/$name.streams"
+      docker compose exec -d loadgen sh -c 'echo $$ > /tmp/hold.pid; exec python tools/hold_streams.py "$@"' \
+        sh "http://$variant:8000/stream" "$streams" "$RESULTS/$name.streams"
       sleep 3
       measure "$name" "$variant" 10 /health
-      in_loadgen pkill -f hold_streams.py
+      in_loadgen sh -c 'kill "$(cat /tmp/hold.pid)"'
       sleep "$PAUSE"
     done
   done

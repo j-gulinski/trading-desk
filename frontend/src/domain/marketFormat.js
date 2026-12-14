@@ -10,16 +10,6 @@ function baseCurrencyOf(symbol) {
   return currencyPair(symbol)?.base ?? null
 }
 
-export function formatAge(ms) {
-  if (!Number.isFinite(ms)) return '—'
-  const s = Math.max(0, Math.floor(ms / 1000))
-  if (s < 60) return `${s}s`
-  const m = Math.floor(s / 60)
-  if (m < 60) return `${m}m ${s % 60}s`
-  const h = Math.floor(m / 60)
-  return `${h}h ${m % 60}m`
-}
-
 export function formatMarketSymbol(instrument) {
   if (instrument.symbol === 'XAUPLN_G') return 'GOLD (1 g)'
   const pair = currencyPair(instrument.symbol)

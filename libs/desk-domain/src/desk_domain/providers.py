@@ -2,7 +2,6 @@ from desk_domain.freshness import QuoteGrade
 
 FINNHUB = "FINNHUB"
 TWELVE_DATA = "TWELVE_DATA"
-ALPHA_VANTAGE = "ALPHA_VANTAGE"
 NBP = "NBP"
 ECB = "ECB"
 FRED = "FRED"
@@ -27,15 +26,6 @@ PROVIDERS = {
         },
         "serves_curves": False,
         "minute_bars": True,
-    },
-    ALPHA_VANTAGE: {
-        "group": GROUP_QUOTE,
-        "quotes": {
-            "EQUITY": QuoteGrade.EOD,
-            "FX": QuoteGrade.REALTIME,
-        },
-        "serves_curves": False,
-        "minute_bars": False,
     },
     NBP: {
         "group": GROUP_OFFICIAL,

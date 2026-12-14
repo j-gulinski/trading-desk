@@ -1,4 +1,4 @@
-import { useMarketFeedContext, useValuationFeedContext } from '../providers/feedContext.js'
+import { useMarketFeedContext, useTradeFeedContext, useValuationFeedContext } from '../providers/feedContext.js'
 import { STREAM_STATUS, streamStatusLevel } from '../config/stream.js'
 
 const LABEL = {
@@ -20,7 +20,8 @@ export default function StreamsBadge() {
   const market = useMarketFeedContext()
   const valuations = useValuationFeedContext()
 
-  const statuses = [market.status, valuations.status]
+  const trades = useTradeFeedContext()
+  const statuses = [market.status, valuations.status, trades.status].filter(Boolean)
   const connected = statuses.filter((status) => status === STREAM_STATUS.connected).length
   const overall = weakest(statuses)
   const summary = `${connected} / ${statuses.length} streams · ${LABEL[overall] ?? 'unknown'}`

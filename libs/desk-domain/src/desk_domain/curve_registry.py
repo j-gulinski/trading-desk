@@ -1,11 +1,9 @@
 from desk_domain.curves import (
-    curve_metadata,
+    curve_descriptor,
     curve_stale_after_days,
     curve_stale_at,
-    curve_trade_roles,
-    curve_trade_uses,
+    pricing_arrays,
 )
-from desk_runtime.db import session_scope
 from desk_runtime.functions import utcnow
 from desk_domain.models import MarketDataCurve, MarketDataCurvePoint
 
@@ -41,15 +39,12 @@ def _latest_rows(session):
     ) in latest_revisions(session):
         age_days = max(0, (now.date() - as_of).days)
         stale_at = curve_stale_at(name, as_of)
-        trade_uses = curve_trade_uses(name)
         latest[name] = {
             "curve_id": curve_id,
             "provider": provider,
             "curve_name": name,
             "curve_basis": curve_basis,
-            "roles": list(curve_trade_roles(name)),
-            "uses": list(trade_uses),
-            **curve_metadata(name),
+            **curve_descriptor(name),
             "currency": currency,
             "index_tenor": index_tenor,
             "as_of_date": str(as_of),
@@ -61,42 +56,27 @@ def _latest_rows(session):
     return latest
 
 
-def latest_curve_sets(session=None):
+def latest_curve_sets(session):
     """Metadata of the newest stored set per curve name, JSON-safe."""
-    if session is None:
-        with session_scope() as owned:
-            latest = _latest_rows(owned)
-    else:
-        latest = _latest_rows(session)
+    latest = _latest_rows(session)
     return [
         {key: value for key, value in entry.items() if key != "curve_id"}
         for entry in sorted(latest.values(), key=lambda entry: entry["curve_name"])
     ]
 
 
-def load_curve(curve_name, session=None):
-    """The newest stored set with pricing arrays (tenors in years, rates as decimal
-    fractions of the stored percent values), or None."""
-
-    def read(active_session):
-        entry = _latest_rows(active_session).get(curve_name)
-        if entry is None:
-            return None
-        points = (
-            active_session.query(
-                MarketDataCurvePoint.tenor_years, MarketDataCurvePoint.rate
-            )
-            .filter_by(curve_id=entry["curve_id"])
-            .order_by(MarketDataCurvePoint.tenor_years)
-            .all()
-        )
-        return {
-            **{key: value for key, value in entry.items() if key != "curve_id"},
-            "tenors": [float(tenor) for tenor, _ in points],
-            "rates": [float(rate) / 100.0 for _, rate in points],
-        }
-
-    if session is None:
-        with session_scope() as owned:
-            return read(owned)
-    return read(session)
+def load_curve(curve_name, session):
+    """The newest stored set with pricing arrays, or None."""
+    entry = _latest_rows(session).get(curve_name)
+    if entry is None:
+        return None
+    points = (
+        session.query(MarketDataCurvePoint.tenor_years, MarketDataCurvePoint.rate)
+        .filter_by(curve_id=entry["curve_id"])
+        .order_by(MarketDataCurvePoint.tenor_years)
+        .all()
+    )
+    return {
+        **{key: value for key, value in entry.items() if key != "curve_id"},
+        **pricing_arrays(points),
+    }

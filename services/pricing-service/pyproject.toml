@@ -1,7 +1,7 @@
 [project]
 name = "pricing-service"
 version = "0.1.0"
-description = "Pricing service: valuations, risk and scenario analysis"
+description = "Pricing service: valuations and risk"
 requires-python = ">=3.14"
 dependencies = [
     "desk-domain",

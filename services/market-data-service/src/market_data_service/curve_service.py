@@ -7,7 +7,7 @@ from market_data_service.curve_feed import wire_curve
 def list_curves(provider=None, include_raw=False):
     if provider is not None and provider not in feeds.WIRED_PROVIDERS:
         return None, f"unknown or unwired provider: {provider}", 404
-    curves = curve_store.latest_curve_sets(provider, include_raw)
+    curves = curve_store.latest_curve_entries(provider, include_raw)
     return [wire_curve(entry) for entry in curves], None, 200
 
 

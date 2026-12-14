@@ -29,8 +29,9 @@ import {
   priceUnitLabelOf,
   quantityUnitLabelOf,
 } from '../../domain/marketFormat.js'
+import { priceChangeOf } from '../../domain/marketData.js'
 import { instrumentLabelOf } from '../../domain/contracts.js'
-import { classLabelOf, formatMarkAmount, markForDisplay, ticketKindOf, valueLabelOf, priceDriverLabelOf } from '../../domain/catalogue.js'
+import { classLabelOf, formatMarkAmount, ticketKindOf, valueLabelOf, priceDriverLabelOf } from '../../domain/catalogue.js'
 
 const CURVE_TERMS = ['discount_curve']
 const HIDDEN_TERMS = new Set([
@@ -142,8 +143,7 @@ function CloseTradeControl({
   closing,
   closeNote,
   indicativeValue,
-  closeReference,
-  closeReferenceLabel,
+  referenceText,
   currency,
   source,
   valuationTimeMs,
@@ -151,7 +151,7 @@ function CloseTradeControl({
 }) {
   const [confirming, setConfirming] = useState(false)
 
-  if (!canClose) return null
+  if (!canClose && closeNote == null) return null
 
   if (closing) {
     return (
@@ -162,27 +162,31 @@ function CloseTradeControl({
     )
   }
 
+  if (!canClose) {
+    return (
+      <span className="trade-detail__close-trade">
+        <span className="trade-detail__close-trade-error">{closeNote}</span>
+      </span>
+    )
+  }
+
   return (
     <span className="trade-detail__close-trade">
       {closeNote && <span className="trade-detail__close-trade-error">{closeNote}</span>}
       {confirming ? (
         <span className="trade-detail__close-confirmation" role="dialog" aria-label="Confirm trade close">
-          <span className="trade-detail__close-confirmation-title">Close at current market?</span>
+          <span className="trade-detail__close-confirmation-title">Close entire position?</span>
           <strong className="trade-detail__close-value">
             {Number.isFinite(indicativeValue)
-              ? `${formatAmount(indicativeValue)} ${currency ?? ''}`.trim()
+              ? `${formatAmount(indicativeValue, 2)} ${currency ?? ''}`.trim()
               : 'Position value unavailable'}
           </strong>
-          <small>
-            {closeReferenceLabel}: {Number.isFinite(closeReference)
-              ? `${formatAmount(closeReference)} ${currency ?? ''}`.trim()
-              : 'unavailable'}
-          </small>
+          <small>{referenceText}</small>
           <small>
             {source ?? 'Current valuation'}
             {valuationTimeMs != null ? ` · ${formatClockTime(valuationTimeMs)}` : ''}
           </small>
-          <small>Final close value is recomputed from current market data.</small>
+          <small>Indicative position value. The final price may change.</small>
           <span className="trade-detail__close-confirmation-actions">
             <button
               type="button"
@@ -248,15 +252,10 @@ function AttributionCell({ value, note, tone = null }) {
 
 function MoveAttribution({ trade, row }) {
   const valuation = row.valuation
-  const entryLevel = markForDisplay(trade, trade.entryPrice)
-  const currentRaw = valuation?.price ?? (row.lifecycle === 'CLOSED' ? trade.closePrice : null)
-  const currentLevel = markForDisplay(trade, currentRaw)
-  const delta = Number.isFinite(entryLevel) && Number.isFinite(currentLevel)
-    ? currentLevel - entryLevel
-    : null
-  const percent = Number.isFinite(delta) && Number.isFinite(entryLevel) && entryLevel !== 0
-    ? delta / Math.abs(entryLevel) * 100
-    : null
+  const entryLevel = trade.entryQuotedPrice
+  const currentLevel = valuation?.quotedPrice ??
+    (row.lifecycle === 'CLOSED' ? trade.closeQuotedPrice : null)
+  const { delta, percent } = priceChangeOf(entryLevel, currentLevel)
   const unit = priceUnitLabelOf(trade)
   const move = formatDelta(trade, delta)
   const moveText = move === '—' || !unit ? move : `${move} ${unit}`
@@ -302,8 +301,8 @@ function MoveAttribution({ trade, row }) {
         )}
         <div className="trade-detail__attribution-row" role="row">
           <span role="rowheader">{priceDriverLabelOf(trade)}</span>
-          <AttributionCell value={tradeValueText(trade, trade.entryPrice)} />
-          <AttributionCell value={tradeValueText(trade, currentRaw)} />
+          <AttributionCell value={tradeValueText(trade, entryLevel)} />
+          <AttributionCell value={tradeValueText(trade, currentLevel)} />
           <AttributionCell
             value={moveText}
             note={percentText}
@@ -334,7 +333,6 @@ export default function TradeDetailPanel({
   closing,
   closeNote,
   closeReference,
-  closeReferenceLabel,
 }) {
   const [tab, setTab] = useState('details')
 
@@ -357,26 +355,10 @@ export default function TradeDetailPanel({
       subtitle={`${trade.bookName} · ${trade.tradeRef} · ${classLabelOf(trade)}`}
       onClose={onClose}
       headActions={
-        <>
-          <CloseTradeControl
-            canClose={canClose}
-            closing={closing}
-            closeNote={closeNote}
-            indicativeValue={valuation?.fairValue}
-            closeReference={closeReference}
-            closeReferenceLabel={closeReferenceLabel}
-            currency={valuation?.currency ?? trade.currency}
-            source={trade.provider || valuation?.marketDataProvider
-              ? providerLabel(trade.provider ?? valuation.marketDataProvider)
-              : 'Model source unavailable'}
-            valuationTimeMs={valuation?.valuationTimeMs}
-            onCloseTrade={onCloseTrade}
-          />
-          <StatusPill
-            level={VALUATION_STATUS_LEVEL[row.valuationStatus]}
-            label={VALUATION_STATUS_LABEL[row.valuationStatus] ?? row.valuationStatus}
-          />
-        </>
+        <StatusPill
+          level={VALUATION_STATUS_LEVEL[row.valuationStatus]}
+          label={VALUATION_STATUS_LABEL[row.valuationStatus] ?? row.valuationStatus}
+        />
       }
       notice={
         error ? (
@@ -389,11 +371,22 @@ export default function TradeDetailPanel({
         <PanelTabs tabs={tabs} activeId={tab} onSelect={setTab} />
       }
       footer={
-        <span>
-          {lastUpdated == null
-            ? 'Waiting for detail'
-            : `Updated ${formatClockTime(lastUpdated)} local`}
-        </span>
+        <>
+          <span>{lastUpdated == null ? 'Waiting for detail' : `Updated ${formatClockTime(lastUpdated)} local`}</span>
+          <CloseTradeControl
+            canClose={canClose}
+            closing={closing}
+            closeNote={closeNote}
+            indicativeValue={valuation?.fairValue}
+            referenceText={`${valueLabelOf(trade, 'Exit')} · ${tradeValueText(trade, closeReference)}`}
+            currency={valuation?.currency ?? trade.currency}
+            source={trade.provider || valuation?.marketDataProvider
+              ? providerLabel(trade.provider ?? valuation.marketDataProvider)
+              : 'Model valuation'}
+            valuationTimeMs={valuation?.valuationTimeMs}
+            onCloseTrade={onCloseTrade}
+          />
+        </>
       }
     >
       {tab === 'details' && (
@@ -401,7 +394,7 @@ export default function TradeDetailPanel({
           <section className="trade-detail__metrics">
             <Metric
               label="Position value"
-              value={formatAmount(valuation?.fairValue)}
+              value={formatAmount(valuation?.fairValue, 2)}
               note={valuation?.currency ?? trade.currency ?? '—'}
             />
             <Metric
@@ -442,15 +435,15 @@ export default function TradeDetailPanel({
               </DetailField>
               <DetailField label={tradeSizeLabel(trade)}>{tradeSizeText(trade)}</DetailField>
               <DetailField label={valueLabelOf(trade, 'Entry')}>
-                {tradeValueText(trade, trade.entryPrice)}
+                {tradeValueText(trade, trade.entryQuotedPrice)}
               </DetailField>
               <DetailField label="Pricing source">
                 {trade.provider || valuation?.marketDataProvider
                   ? providerLabel(trade.provider ?? valuation.marketDataProvider)
                   : null}
               </DetailField>
-              <DetailField label={trade.terms?.discount_curve ? 'Curve as of' : 'Quote time'}>
-                {trade.entryPriceAtMs == null ? null : formatDateTime(trade.entryPriceAtMs)}
+              <DetailField label={trade.provider ? 'Entry quote time' : 'Entry curve as of'}>
+                {trade.provider ? formatDateTime(trade.entryPriceAtMs) : trade.terms?.discount_curve_as_of}
               </DetailField>
               {trade.terms != null &&
                 Object.keys(trade.terms).some(
@@ -485,10 +478,10 @@ export default function TradeDetailPanel({
                 <>
                   <DetailField label="Closed">{formatDateTime(trade.closedAtMs)}</DetailField>
                   <DetailField label={valueLabelOf(trade, 'Close')}>
-                    {tradeValueText(trade, trade.closePrice)}
+                    {tradeValueText(trade, trade.closeQuotedPrice)}
                   </DetailField>
-                  <DetailField label="Close quote time">
-                    {trade.closePriceAtMs == null ? null : formatDateTime(trade.closePriceAtMs)}
+                  <DetailField label={trade.provider ? 'Close quote time' : 'Close curve as of'}>
+                    {trade.provider ? formatDateTime(trade.closePriceAtMs) : trade.terms?.close_discount_curve_as_of}
                   </DetailField>
                   <DetailField label="Close reason">{trade.closeReason}</DetailField>
                 </>

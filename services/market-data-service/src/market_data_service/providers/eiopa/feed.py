@@ -1,7 +1,4 @@
-from market_data_service.config import (
-    EIOPA_CURVE_REFETCH_SECONDS,
-    EIOPA_REQUEST_BUDGET_PER_MINUTE,
-)
+from market_data_service.config import EIOPA_CURVE_REFETCH_SECONDS, settings
 from market_data_service.curve_feed import CurveBuilder, CurveFeed
 from market_data_service.provider_runtime import ProviderRuntime
 from market_data_service.providers.eiopa.client import EiopaClient
@@ -11,7 +8,7 @@ from desk_domain.providers import EIOPA
 
 curve_feed = CurveFeed(
     EIOPA,
-    ProviderRuntime(EIOPA, keyless=True, per_minute=EIOPA_REQUEST_BUDGET_PER_MINUTE),
+    ProviderRuntime(EIOPA, keyless=True, per_minute=settings.eiopa_request_budget_per_minute),
     EiopaClient(),
     tuple(
         CurveBuilder(

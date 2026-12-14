@@ -3,11 +3,14 @@ from sqlalchemy import engine_from_config
 from sqlalchemy import pool
 from alembic import context
 from desk_domain.models import Base
-from desk_runtime.config import env_required
+from desk_runtime.config import EnvReader
 
 config = context.config
 
-config.set_main_option("sqlalchemy.url", env_required("DATABASE_URL"))
+env = EnvReader()
+database_url = env.required("DATABASE_URL")
+env.finish()
+config.set_main_option("sqlalchemy.url", database_url)
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)

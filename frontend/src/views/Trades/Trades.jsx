@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useMarketFeedContext, useValuationFeedContext } from '../../providers/feedContext.js'
+import {
+  useMarketFeedContext,
+  useTradeFeedContext,
+  useValuationFeedContext,
+} from '../../providers/feedContext.js'
 import { useElapsedTime } from '../../hooks/useElapsedTime.js'
 import { STORAGE_KEYS } from '../../config/storage.js'
 import { usePolling } from '../../hooks/usePolling.js'
@@ -19,10 +23,8 @@ import {
   bookNamesOf,
   booksFromSummary,
   captureTradeSnapshot,
-  closedTradeCountOf,
   matchesTradeFilters,
   sortTradeRows,
-  summarizeTradeRows,
   tradeBookOptionsOf,
   tradeRowsOf,
   tradesFromSnapshot,
@@ -44,13 +46,14 @@ import { PANEL_ID, usePanelCoordinator } from '../../layout/panelContext.js'
 const INITIAL_FILTERS = { lifecycle: 'BOTH', book: null, assetClass: null, query: '' }
 
 const CLEARED_BY = {
-  lifecycle: { assetClass: null },
+  lifecycle: { assetClass: null, book: null },
   book: { assetClass: null },
   assetClass: { book: null },
 }
 
 function emptyTableMessage({ snapshot, rows, lifecycleRows, lifecycle }) {
   if (snapshot.error && snapshot.data == null) return 'Blotter service unavailable — retrying.'
+  if (rows.length === 0 && lifecycle !== 'BOTH') return `No ${lifecycle.toLowerCase()} trades.`
   if (rows.length === 0) return 'No trades have been recorded yet.'
   if (lifecycle === 'BOTH') return `No open or closed trades.`
   if (lifecycleRows.length === 0) return `No ${lifecycle.toLowerCase()} trades.`
@@ -60,36 +63,39 @@ function emptyTableMessage({ snapshot, rows, lifecycleRows, lifecycle }) {
 export default function Trades() {
   const { valuations, status, seedStatus } = useValuationFeedContext()
   const { instruments } = useMarketFeedContext()
+  const { tradeVersion } = useTradeFeedContext()
   const { activePanel, openPanel, closePanel } = usePanelCoordinator()
   const { now } = useElapsedTime()
   const [historyLimit, setHistoryLimit] = useState(TRADE_HISTORY_FETCH_LIMIT)
+  const [filters, setFilters] = useState(INITIAL_FILTERS)
+  const { lifecycle, query } = filters
   const snapshot = usePolling(
     async ({ signal }) => {
       const trades = []
+      const status = { OPEN: 'ACTIVE', CLOSED: 'CLOSED' }[lifecycle]
       let books = []
       let offset = 0
       while (offset < historyLimit) {
         const limit = Math.min(TRADE_HISTORY_FETCH_LIMIT, historyLimit - offset)
-        const page = await apiGet(
-          endpoints.blotter.tradesOverview({ limit, offset }),
-          { signal },
-        )
-        const pageTrades = Array.isArray(page?.trades) ? page.trades : []
+        const params = { limit, offset, status }
+        const page = offset === 0
+          ? await apiGet(endpoints.blotter.tradesOverview(params), { signal })
+          : await apiGet(endpoints.blotter.trades(params), { signal })
+        const pageTrades = offset === 0 ? page.trades : page
+        if (offset === 0) books = page.books
         trades.push(...pageTrades)
-        books = Array.isArray(page?.books) ? page.books : books
         if (pageTrades.length < limit) break
         offset += pageTrades.length
       }
-      return { trades, books }
+      return { trades, books, lifecycle }
     },
     { intervalMs: BLOTTER_POLL_INTERVAL_MS },
   )
 
-  const [filters, setFilters] = useState(INITIAL_FILTERS)
   const [selectedTradeId, setSelectedTradeId] = useState(null)
   const [page, setPage] = useState(0)
-  const { lifecycle, query } = filters
   const historyLimitMounted = useRef(false)
+  const seenTradeVersion = useRef(tradeVersion)
   const refetchSnapshot = snapshot.refetch
 
   useEffect(() => {
@@ -98,7 +104,13 @@ export default function Trades() {
       return
     }
     refetchSnapshot()
-  }, [historyLimit, refetchSnapshot])
+  }, [historyLimit, lifecycle, refetchSnapshot])
+
+  useEffect(() => {
+    if (seenTradeVersion.current === tradeVersion) return
+    seenTradeVersion.current = tradeVersion
+    refetchSnapshot()
+  }, [tradeVersion, refetchSnapshot])
 
   useEffect(() => {
     if (selectedTradeId != null && activePanel !== PANEL_ID.tradeDetail) setSelectedTradeId(null)
@@ -116,6 +128,7 @@ export default function Trades() {
 
   function updateFilters(patch) {
     const [changed] = Object.keys(patch)
+    if (changed === 'lifecycle') setHistoryLimit(TRADE_HISTORY_FETCH_LIMIT)
     setFilters((current) => ({ ...current, ...CLEARED_BY[changed], ...patch }))
     setPage(0)
   }
@@ -130,7 +143,6 @@ export default function Trades() {
     [snapshot.data?.trades, bookNames],
   )
   const rows = tradeRowsOf(trades, valuations, now)
-  const summary = summarizeTradeRows(rows)
   const isBothLifecycles = lifecycle === 'BOTH'
   const lifecycleRows = isBothLifecycles ? rows : rows.filter((row) => row.lifecycle === lifecycle)
   const lifecycleLabel = isBothLifecycles ? 'all' : lifecycle.toLowerCase()
@@ -163,17 +175,14 @@ export default function Trades() {
     (row) => row.trade.assetClass,
     (row) => classLabelOf(row.trade),
   )
-  const closedTotal = Math.max(closedTradeCountOf(books), summary.closed)
-  const totalTradeCount = books.reduce(
-    (total, book) => total + book.activeTrades + book.closedTrades,
-    0,
-  )
+  const openTotal = books.reduce((total, book) => total + book.activeTrades, 0)
+  const closedTotal = books.reduce((total, book) => total + book.closedTrades, 0)
+  const bothCount = formatNumber(openTotal + closedTotal)
+  const totalTradeCount = { OPEN: openTotal, CLOSED: closedTotal, BOTH: openTotal + closedTotal }[lifecycle]
   const moreTradesAvailable = trades.length < totalTradeCount
 
-  const bothCount = formatNumber(summary.open + closedTotal)
-
   const tableContent =
-    snapshot.loading && snapshot.data == null ? (
+    (snapshot.loading || (snapshot.data?.lifecycle !== lifecycle && !snapshot.error)) ? (
       <LoadingSkeleton variant="table" rows={8} label="Loading the operational blotter" />
     ) : visibleRows.length > 0 ? (
       <TradeTable
@@ -190,7 +199,7 @@ export default function Trades() {
   const streamNote =
     snapshot.lastUpdated == null
       ? '—'
-      : `${formatNumber(summary.open)} open · ${formatNumber(closedTotal)} closed · snapshot ${formatClockTime(snapshot.lastUpdated)}`
+      : `${formatNumber(openTotal)} open · ${formatNumber(closedTotal)} closed · snapshot ${formatClockTime(snapshot.lastUpdated)}`
 
   return (
     <section className="page">
@@ -231,7 +240,7 @@ export default function Trades() {
 
         <TradeStatusTabs
           value={lifecycle}
-          openCount={formatNumber(summary.open)}
+          openCount={formatNumber(openTotal)}
           closedCount={formatNumber(closedTotal)}
           totalCount={bothCount}
           onChange={(value) => updateFilters({ lifecycle: value })}

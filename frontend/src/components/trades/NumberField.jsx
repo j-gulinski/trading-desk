@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { groupDigits } from '../../domain/formatting.js'
+import { formatNumber } from '../../domain/formatting.js'
 
 function grouped(value) {
   const text = String(value ?? '')
@@ -7,7 +7,7 @@ function grouped(value) {
   const [whole, fraction] = text.split('.')
   const number = Number(whole)
   if (!Number.isFinite(number)) return text
-  const separated = groupDigits(new Intl.NumberFormat('en-US').format(number))
+  const separated = formatNumber(number)
   return fraction === undefined ? separated : `${separated}.${fraction}`
 }
 
@@ -25,7 +25,7 @@ export default function NumberField({ id, value, onChange, ...rest }) {
       onFocus={() => setEditing(true)}
       onBlur={() => setEditing(false)}
       onChange={(event) => {
-        const next = event.target.value.replace(/[\s ,]/g, '')
+        const next = event.target.value.replace(/\s/g, '').replace(',', '.')
         if (next === '' || /^\d*\.?\d*$/.test(next)) onChange(next)
       }}
       {...rest}

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { TradeFeedContext } from '../providers/feedContext.js'
+import { useTradeFeed } from '../hooks/useTradeFeed.js'
 import Sidebar from './Sidebar.jsx'
 import TopBar from './TopBar.jsx'
 import NewTradePanel from '../components/trades/NewTradePanel.jsx'
@@ -8,6 +10,7 @@ import { PANEL_ID, PanelProvider } from './panelContext.js'
 
 export default function AppShell({ route, children }) {
   const [activePanel, setActivePanel] = useState(null)
+  const tradeFeed = useTradeFeed(route.path === 'trades' || activePanel != null)
   const [switchingPanel, setSwitchingPanel] = useState(false)
   const activePanelRef = useRef(activePanel)
   activePanelRef.current = activePanel
@@ -29,18 +32,20 @@ export default function AppShell({ route, children }) {
   )
 
   return (
-    <PanelProvider value={panels}>
-      <div className="app-shell">
-        <Sidebar activePath={route.path} collapsed={collapsed} onToggleCollapse={setCollapsed} />
+    <TradeFeedContext.Provider value={tradeFeed}>
+      <PanelProvider value={panels}>
+        <div className="app-shell">
+          <Sidebar activePath={route.path} collapsed={collapsed} onToggleCollapse={setCollapsed} />
 
-        <div className="content">
-          <TopBar route={route} onNewTrade={() => openPanel(PANEL_ID.newTrade)} />
-          {children}
-          {activePanel === PANEL_ID.newTrade && (
-            <NewTradePanel onClose={() => closePanel(PANEL_ID.newTrade)} />
-          )}
+          <div className="content">
+            <TopBar route={route} onNewTrade={() => openPanel(PANEL_ID.newTrade)} />
+            {children}
+            {activePanel === PANEL_ID.newTrade && (
+              <NewTradePanel onClose={() => closePanel(PANEL_ID.newTrade)} />
+            )}
+          </div>
         </div>
-      </div>
-    </PanelProvider>
+      </PanelProvider>
+    </TradeFeedContext.Provider>
   )
 }

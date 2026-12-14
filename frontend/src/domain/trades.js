@@ -6,9 +6,7 @@ import { statusOf as liveValuationStatusOf, valuationOf } from './valuations.js'
 import { toNum, toTime } from './values.js'
 import {
   catalogueFieldsOf,
-  markForDisplay,
   sizeLabelOf,
-  sizeOf,
   ticketKindOf,
 } from './catalogue.js'
 
@@ -37,7 +35,7 @@ export function tradePositionLabel(trade) {
 }
 
 export function tradeSize(trade) {
-  return sizeOf(trade)
+  return trade.size
 }
 
 export function tradeSizeLabel(trade) {
@@ -58,10 +56,6 @@ export function booksFromSummary(data) {
 
 export function bookNamesOf(books) {
   return new Map(books.map((book) => [book.id, book.name]))
-}
-
-export function closedTradeCountOf(books) {
-  return books.reduce((total, book) => total + book.closedTrades, 0)
 }
 
 function snapshotValuationOf(data, trade) {
@@ -103,7 +97,9 @@ function tradeOf(data, bookNames = new Map()) {
     symbol: data.symbol ?? null,
     side,
     quantity: Number.isFinite(quantity) ? Math.abs(quantity) : null,
+    size: toNum(data.position_size),
     entryPrice: toNum(data.trade_price),
+    entryQuotedPrice: toNum(data.quoted_trade_price),
     provider: data.market_data_provider ?? null,
     entryPriceAtMs: toTime(data.entry_price_timestamp),
     closePriceAtMs: toTime(data.close_price_timestamp),
@@ -114,7 +110,7 @@ function tradeOf(data, bookNames = new Map()) {
     status,
     openedAtMs: toTime(data.opened_at),
     closedAtMs: toTime(data.closed_at),
-    closePrice: toNum(data.close_price),
+    closeQuotedPrice: toNum(data.quoted_close_price),
     closeReason: data.close_reason ?? null,
     terms: data.terms && typeof data.terms === 'object' ? data.terms : null,
     modelPriced: data.model_priced === true,
@@ -185,16 +181,6 @@ export function tradeRowsOf(trades, liveValuations, now) {
   })
 }
 
-export function summarizeTradeRows(rows) {
-  const summary = { open: 0, closed: 0 }
-
-  for (const row of rows) {
-    if (row.lifecycle === 'OPEN') summary.open += 1
-    else summary.closed += 1
-  }
-  return summary
-}
-
 export function tradeBookOptionsOf(rows) {
   return groupOptions(
     rows,
@@ -221,7 +207,7 @@ function structuralValueOf(row, column) {
   if (column === 'symbol') return instrumentLabelOf(trade)
   if (column === 'side') return tradePositionLabel(trade)
   if (column === 'quantity') return tradeSize(trade)
-  if (column === 'entry') return markForDisplay(trade, trade.entryPrice)
+  if (column === 'entry') return trade.entryQuotedPrice
   if (column === 'provider') return trade.provider ?? row.valuation?.marketDataProvider
   if (column === 'opened') return trade.openedAtMs
   return undefined
@@ -229,7 +215,7 @@ function structuralValueOf(row, column) {
 
 function snapshotValueOf(row, column) {
   let value = null
-  if (column === 'price') return markForDisplay(row.trade, row.valuation?.price)
+  if (column === 'price') return row.valuation?.quotedPrice ?? null
   if (column === 'fairValue') value = row.valuation?.fairValue ?? null
   else if (column === 'pnl') value = row.pnl
   if (column === 'return') return row.valuation?.closed ? null : row.valuation?.returnPercent ?? null

@@ -4,7 +4,7 @@ import { endpoints } from '../../services/endpoints.js'
 import { normalizeAuditEvents } from '../../domain/auditEvents.js'
 import { normalizeLogLines, payloadEntriesOf } from '../../domain/logLines.js'
 import { formatClockTime, formatShortId } from '../../domain/formatting.js'
-import { STORY_LOG_LIMIT } from '../../config/logs.js'
+import { STORY_LOG_LIMIT, STORY_POLL_INTERVAL_MS } from '../../config/logs.js'
 import SidePanel from '../panel/SidePanel.jsx'
 import StatusPill from '../status/StatusPill.jsx'
 import LogPayload from './LogPayload.jsx'
@@ -72,11 +72,15 @@ export default function StoryPanel({ story, onOpenStory, onClose }) {
     ? `Trade ${formatShortId(id)}`
     : `Correlation ${formatShortId(id)}`
 
-  const logs = usePolling(({ signal }) =>
-    apiGet(endpoints.monitoring.logs({ q: id, limit: STORY_LOG_LIMIT }), { signal }),
+  const logs = usePolling(
+    ({ signal }) =>
+      apiGet(endpoints.monitoring.logs({ q: id, limit: STORY_LOG_LIMIT }), { signal }),
+    { intervalMs: STORY_POLL_INTERVAL_MS },
   )
-  const audits = usePolling(({ signal }) =>
-    apiGet(endpoints.monitoring.audits({ [auditParam]: id, limit: 100 }), { signal }),
+  const audits = usePolling(
+    ({ signal }) =>
+      apiGet(endpoints.monitoring.audits({ [auditParam]: id, limit: 100 }), { signal }),
+    { intervalMs: STORY_POLL_INTERVAL_MS },
   )
 
   const entries = storyEntriesOf(

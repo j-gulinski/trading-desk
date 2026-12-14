@@ -11,8 +11,8 @@ function rowClassName(row) {
 }
 
 const TONE_SOURCE = {
-  unrealized: (valuation) => (valuation.closed ? null : valuation.unrealizedPnl),
-  return: (valuation) => (valuation.closed ? null : valuation.returnPercent),
+  unrealized: (valuation) => valuation.unrealizedPnl,
+  return: (valuation) => valuation.returnPercent,
 }
 
 function cellClassName(column, row) {
@@ -33,7 +33,6 @@ export default function ValuationTable({ table, rows, caption }) {
       cellClassName={cellClassName}
       caption={caption}
       tableClassName="valuation-positions-table"
-      wrapClassName="valuation-positions-table-wrap"
       minWidth={960}
     />
   )

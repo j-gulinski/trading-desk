@@ -1,7 +1,7 @@
 from desk_runtime.db import session_scope
 from desk_domain.models import Trade
 from desk_domain.providers import ECB, NBP
-from market_data_service.config import ECB_FIXING_SYMBOLS, NBP_FIXING_SYMBOLS, NBP_GOLD_SYMBOL
+from market_data_service.config import NBP_GOLD_SYMBOL, settings
 
 
 def reportable_trade_currencies():
@@ -17,12 +17,12 @@ def reportable_trade_currencies():
 
 def nbp_fixing_symbols(trade_currencies):
     pairs = {f"{code}PLN" for code in trade_currencies - {"PLN"}}
-    return frozenset(NBP_FIXING_SYMBOLS) | pairs
+    return frozenset(settings.nbp_fixing_symbols) | pairs
 
 
 def ecb_fixing_symbols(trade_currencies):
     pairs = {f"EUR{code}" for code in trade_currencies - {"EUR"}}
-    return frozenset(ECB_FIXING_SYMBOLS) | pairs
+    return frozenset(settings.ecb_fixing_symbols) | pairs
 
 
 def official_fixing_board_symbols():

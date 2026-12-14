@@ -1,52 +1,16 @@
 from decimal import Context, Decimal
 
-from desk_runtime.db import session_scope
-from desk_domain.models import MarketDataSpotPrice
 from desk_domain.providers import ECB, NBP, OFFICIAL_FIXING_PROVIDERS
 
 _RATE_DIGITS = Context(prec=8)
 
 
-def load_official_rates(session=None):
-    def read(active_session):
-        rows = (
-            active_session.query(
-                MarketDataSpotPrice.provider,
-                MarketDataSpotPrice.symbol,
-                MarketDataSpotPrice.mid,
-                MarketDataSpotPrice.provider_timestamp,
-            )
-            .filter(
-                MarketDataSpotPrice.provider.in_(OFFICIAL_FIXING_PROVIDERS),
-                MarketDataSpotPrice.asset_class == "FX",
-            )
-            .all()
-        )
-        return [
-            (provider, symbol, Decimal(str(mid)), timestamp.date())
-            for provider, symbol, mid, timestamp in rows
-            if timestamp is not None and len(symbol) == 6
-        ]
-
-    if session is None:
-        with session_scope() as owned:
-            extracted = read(owned)
-    else:
-        extracted = read(session)
-
+def official_rates(rows):
     rates = {provider: {} for provider in OFFICIAL_FIXING_PROVIDERS}
-    for provider, symbol, mid, as_of in extracted:
-        rates[provider][symbol] = (mid, as_of)
+    for provider, symbol, mid, timestamp in rows:
+        if provider in rates and timestamp is not None and mid is not None and mid > 0 and len(symbol) == 6:
+            rates[provider][symbol] = (Decimal(str(mid)), timestamp.date())
     return rates
-
-
-def known_currencies(rates):
-    currencies = set()
-    for table in rates.values():
-        for symbol in table:
-            currencies.add(symbol[:3])
-            currencies.add(symbol[3:])
-    return currencies
 
 
 def _resolution(rate, path, provider, as_of, symbols):
@@ -115,13 +79,4 @@ def resolve_rate(from_ccy, to_ccy, rates):
         "as_of": None,
         "symbols": [],
         "reason": f"no official {from_ccy}→{to_ccy} rate is published",
-    }
-
-
-def rates_to(to_ccy, rates=None):
-    if rates is None:
-        rates = load_official_rates()
-    return {
-        currency: resolve_rate(currency, to_ccy, rates)
-        for currency in sorted(known_currencies(rates) | {to_ccy})
     }

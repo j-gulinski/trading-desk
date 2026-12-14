@@ -1,4 +1,4 @@
-import { DEGRADED_LATENCY_MS, STALE_AFTER_MS } from '../config/monitoring.js'
+import { STALE_AFTER_MS } from '../config/monitoring.js'
 
 const MONITORING_SERVICE = 'monitoring-service'
 
@@ -15,8 +15,8 @@ const DISPLAY_ORDER = [
 function levelFor(info) {
   if (!info || !info.status) return 'unknown'
   if (info.status === 'DOWN') return 'down'
+  if (info.status === 'DEGRADED') return 'degraded'
   if (info.status !== 'UP') return 'unknown'
-  if (info.response_time_ms != null && info.response_time_ms > DEGRADED_LATENCY_MS) return 'degraded'
   return 'healthy'
 }
 
@@ -26,12 +26,6 @@ function labelFor(name) {
     .split('-')
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(' ')
-}
-
-function checkedAtFor(id, info, monitoringCheckedAtMs) {
-  const checkedAtMs = Date.parse(info?.last_checked ?? info?.checked_at ?? '')
-  if (!Number.isNaN(checkedAtMs)) return checkedAtMs
-  return id === MONITORING_SERVICE ? monitoringCheckedAtMs : null
 }
 
 function normalizedLevel(
@@ -47,18 +41,14 @@ function normalizedLevel(
 
 export function normalizeServiceStatus(
   raw,
-  {
-    now = Date.now(),
-    monitoringCheckedAtMs = null,
-    monitoringUnavailable = false,
-  } = {},
+  { now = Date.now(), monitoringUnavailable = false } = {},
 ) {
   const extraIds = Object.keys(raw ?? {}).filter((id) => !DISPLAY_ORDER.includes(id))
 
   return [...DISPLAY_ORDER, ...extraIds].map((id) => {
     const info = raw?.[id]
-    const checkedAtMs = checkedAtFor(id, info, monitoringCheckedAtMs)
-    const ageMs = checkedAtMs == null ? null : Math.max(0, now - checkedAtMs)
+    const checkedAtMs = Date.parse(info?.last_checked ?? '')
+    const ageMs = Number.isNaN(checkedAtMs) ? null : Math.max(0, now - checkedAtMs)
     const freshnessKnown = ageMs != null
     const stale = freshnessKnown && ageMs > STALE_AFTER_MS
     const monitoringDown = monitoringUnavailable && id === MONITORING_SERVICE
@@ -72,7 +62,7 @@ export function normalizeServiceStatus(
         monitoringUnavailable,
       }),
       status: info?.status ?? 'UNKNOWN',
-      latencyMs: stale || monitoringDown ? null : (info?.response_time_ms ?? null),
+      p95Ms: stale || monitoringDown ? null : (info?.p95_ms ?? null),
       ageMs,
       stale,
       error: info?.error ?? null,

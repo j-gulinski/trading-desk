@@ -1,35 +1,28 @@
 from collections import defaultdict, deque
+from datetime import datetime
+from decimal import Decimal
 
-from pricing_service import cache
-from pricing_service.config import (
-    BOOK_CAPITAL_BASE,
-    BOOK_RISK_MINIMUM_OBSERVATIONS,
-    BOOK_RISK_WINDOW,
-    PORTFOLIO_CAPITAL_BASE,
-)
-from pricing_service.valuation_publisher import publish_book_risk
-from desk_runtime.config import BENCHMARK_PROVIDER, BENCHMARK_SYMBOL
-from desk_runtime.functions import get_iso_timestamp
 from desk_pricing.risk import alpha_beta
+from desk_runtime.config import market_defaults
+from desk_runtime.functions import get_iso_timestamp, utcnow
+
+from pricing_service.config import settings
+from pricing_service.state import state
+from pricing_service.valuation_publisher import publish_book_risk
 
 PORTFOLIO_ID = "PORTFOLIO"
 PORTFOLIO_NAME = "All books"
 
 
 class BookRiskEngine:
-    """Rolling alpha/beta per book against the benchmark.
-
-    Samples are stored in dollar space — (ΔPnL, benchmark return) pairs — and the
-    capital base divides in only at publish time, so a config change rescales output
-    without invalidating the window, and the PORTFOLIO aggregate is a plain PnL sum.
-    """
+    """Store dollar P&L changes so the same window can be scaled by book or portfolio capital."""
 
     def __init__(
         self,
-        window=BOOK_RISK_WINDOW,
-        minimum_observations=BOOK_RISK_MINIMUM_OBSERVATIONS,
-        capital_base=BOOK_CAPITAL_BASE,
-        portfolio_capital_base=PORTFOLIO_CAPITAL_BASE,
+        window=settings.book_risk_window,
+        minimum_observations=settings.book_risk_minimum_observations,
+        capital_base=settings.book_capital_base,
+        portfolio_capital_base=settings.portfolio_capital_base,
     ):
         self.window = window
         self.minimum_observations = minimum_observations
@@ -37,6 +30,7 @@ class BookRiskEngine:
         self.portfolio_capital_base = (
             float(portfolio_capital_base) if portfolio_capital_base else None
         )
+        self.last_observation = None
         self.previous_benchmark = None
         self.previous_pnl = {}
         self.samples = defaultdict(lambda: deque(maxlen=window))
@@ -54,28 +48,32 @@ class BookRiskEngine:
         books = dict(books)
         book_count = len(books)
         if books:
+            amounts = [book["pnl"] for book in books.values()]
             books[PORTFOLIO_ID] = {
                 "book_name": PORTFOLIO_NAME,
-                "pnl": sum(float(book["pnl"]) for book in books.values()),
+                "pnl": None if None in amounts else sum(amounts, Decimal(0)),
             }
 
-        self._drop_absent_books(books)
+        # A book can leave the sample after its last active trade moves elsewhere.
+        for book_id in self.samples.keys() - books.keys():
+            self.previous_pnl.pop(book_id, None)
+            del self.samples[book_id]
 
         events = []
         for book_id, book in books.items():
-            pnl = float(book["pnl"])
+            pnl = book["pnl"]
+            if pnl is None:
+                self.previous_pnl.pop(book_id, None)
+                self.samples[book_id].clear()
+                event = self._metric(book_id, book.get("book_name"), book_count)
+                events.append({**event, "status": "MISSING_FX"})
+                continue
             previous_pnl = self.previous_pnl.get(book_id)
             self.previous_pnl[book_id] = pnl
             if benchmark_return is not None and previous_pnl is not None:
-                self.samples[book_id].append((pnl - previous_pnl, benchmark_return))
+                self.samples[book_id].append((float(pnl - previous_pnl), benchmark_return))
             events.append(self._metric(book_id, book.get("book_name"), book_count))
         return events
-
-    def _drop_absent_books(self, books):
-        for book_id in list(self.previous_pnl):
-            if book_id not in books:
-                del self.previous_pnl[book_id]
-                self.samples.pop(book_id, None)
 
     def _capital_for(self, book_id, book_count):
         if book_id != PORTFOLIO_ID:
@@ -83,13 +81,6 @@ class BookRiskEngine:
         if self.portfolio_capital_base is not None:
             return self.portfolio_capital_base
         return self.capital_base * max(1, book_count)
-
-    def _benchmark_context(self, benchmark_returns):
-        # Must be the sum the regression consumed; a compounded move would not close the identity.
-        return {
-            "benchmark_level": self.previous_benchmark,
-            "benchmark_window_return": sum(benchmark_returns) if benchmark_returns else None,
-        }
 
     def _metric(self, book_id, book_name, book_count):
         pairs = self.samples[book_id]
@@ -103,13 +94,21 @@ class BookRiskEngine:
         alpha = dollar_alpha / capital if dollar_alpha is not None else None
         observations = len(pairs)
         book_window_pnl = sum(pnl_changes) if pnl_changes else None
+        # The regression uses arithmetic returns. Compounding would break the attribution.
+        benchmark_move = sum(benchmark_returns) if benchmark_returns else None
+        market_pnl = dollar_beta * benchmark_move if dollar_beta is not None else None
         return {
             "book_id": book_id,
             "book_name": book_name,
             "is_portfolio": book_id == PORTFOLIO_ID,
-            "benchmark": BENCHMARK_SYMBOL,
-            "benchmark_provider": BENCHMARK_PROVIDER,
-            **self._benchmark_context(benchmark_returns),
+            "benchmark": market_defaults().benchmark_symbol,
+            "benchmark_provider": market_defaults().benchmark_provider,
+            "benchmark_level": self.previous_benchmark,
+            "benchmark_window_return": benchmark_move,
+            "market_window_pnl": market_pnl,
+            "market_window_return": market_pnl / capital if market_pnl is not None else None,
+            "pnl_per_percent": dollar_beta / 100 if dollar_beta is not None else None,
+            "currency": "USD",
             "capital_base": capital,
             "observations": observations,
             "window": self.window,
@@ -134,9 +133,19 @@ class BookRiskEngine:
 engine = BookRiskEngine()
 
 
-def sample_and_publish(benchmark_level):
-    events = engine.update(benchmark_level, cache.book_pnl_snapshot())
+def sample_and_publish(tick):
+    if tick.get("freshness") != "LIVE" or tick.get("mid") is None:
+        return
+    if not tick.get("provider_timestamp") or not tick.get("stale_at"):
+        return
+    # Polling the same trade again can change its receipt time without creating a return.
+    observed = datetime.fromisoformat(tick["provider_timestamp"])
+    if engine.last_observation is not None and observed <= engine.last_observation:
+        return
+    if datetime.fromisoformat(tick["stale_at"]) <= utcnow():
+        return
+    events = engine.update(tick["mid"], state.book_pnl_snapshot())
+    engine.last_observation = observed
+    state.replace_book_risk(events)
     for event in events:
-        cache.set_book_risk(event)
         publish_book_risk(event)
-    return events

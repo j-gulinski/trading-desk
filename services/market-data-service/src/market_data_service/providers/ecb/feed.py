@@ -6,12 +6,12 @@ from market_data_service.providers.base import ProviderDataError
 from market_data_service.providers.ecb.client import EcbClient
 from market_data_service.providers.ecb.curves import make_curve_builder
 from market_data_service.providers.ecb.normalizer import normalize_rate
-from market_data_service.config import ECB_WINDOW_END, ECB_WINDOW_START, SERVICE_NAME
+from market_data_service.config import settings
 from market_data_service.curve_feed import CurveBuilder, CurveFeed
 from market_data_service.provider_runtime import ProviderRuntime
-from market_data_service.official_fixing_feed import OfficialFixingFeed, PublicationCalendar
+from market_data_service.official_fixing_feed import OfficialFixingFeed
 
-log = get_logger(SERVICE_NAME)
+log = get_logger(settings.runtime.service_name)
 
 
 class EcbFixingFeed(OfficialFixingFeed):
@@ -35,10 +35,7 @@ class EcbFixingFeed(OfficialFixingFeed):
 _runtime = ProviderRuntime(ECB, keyless=True)
 _client = EcbClient()
 
-fixing_feed = EcbFixingFeed(
-    ECB, _runtime, _client,
-    PublicationCalendar("Europe/Berlin", ECB_WINDOW_START, ECB_WINDOW_END),
-)
+fixing_feed = EcbFixingFeed(ECB, _runtime, _client)
 curve_feed = CurveFeed(
     ECB,
     _runtime,

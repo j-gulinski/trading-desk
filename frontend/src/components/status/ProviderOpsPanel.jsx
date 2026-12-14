@@ -1,8 +1,5 @@
-import { usePolling } from '../../hooks/usePolling.js'
+import { useProviders } from '../../hooks/useProviders.js'
 import { useElapsedTime } from '../../hooks/useElapsedTime.js'
-import { apiGet } from '../../services/apiClient.js'
-import { endpoints } from '../../services/endpoints.js'
-import { PROVIDERS_POLL_INTERVAL_MS } from '../../config/marketData.js'
 import { providerLabel, PROVIDER_STATUS_LEVELS } from '../../config/providers.js'
 import { providerScheduleText } from '../../domain/marketData.js'
 import { curveTitle } from '../../domain/curves.js'
@@ -77,17 +74,6 @@ function Fact({ label, children }) {
 
 function ProviderCard({ provider, now }) {
   const runtime = provider.runtime
-  if (!provider.wired) {
-    return (
-      <article className="provider-card provider-card--unwired">
-        <header className="provider-card__head">
-          <h3>{providerLabel(provider.provider)}</h3>
-          <StatusPill level="unknown" label="NOT AVAILABLE" compact />
-        </header>
-      </article>
-    )
-  }
-
   const budget = runtime?.budget ?? {}
   const strategy = runtime?.strategy ?? {}
   const keyless = runtime?.keyless === true
@@ -202,15 +188,9 @@ function ProviderCard({ provider, now }) {
 }
 
 export default function ProviderOpsPanel() {
-  const { data, error, loading } = usePolling(
-    ({ signal }) => apiGet(endpoints.marketData.providers, { signal }),
-    { intervalMs: PROVIDERS_POLL_INTERVAL_MS },
-  )
+  const { data, error, loading } = useProviders()
   const { now } = useElapsedTime()
-  // The registry also carries providers reserved for later phases. This view is
-  // operational, so it only shows feeds that this phase actually wires.
-  const providers = (Array.isArray(data) ? data : []).filter((provider) => provider.wired)
-  const wiredCount = providers.length
+  const providers = Array.isArray(data) ? data : []
   const groups = ['QUOTE', 'OFFICIAL'].filter((group) =>
     providers.some((provider) => provider.group === group),
   )
@@ -218,7 +198,7 @@ export default function ProviderOpsPanel() {
   return (
     <Panel
       title="Market data providers"
-      meta={error ? 'UNAVAILABLE' : `${wiredCount} feeding`}
+      meta={error ? 'UNAVAILABLE' : `${providers.length} providers`}
     >
       {loading && <LoadingSkeleton variant="cards" label="Loading provider status" />}
       {!loading && error && (

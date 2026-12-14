@@ -24,14 +24,16 @@ def model_contract_symbol(instrument, trade_id):
     return f"{instrument.symbol_prefix}-{suffix}" if instrument.symbol_prefix else None
 
 
-def watchlist_items(session):
-    return (
+def watchlist_items(session, symbol=None):
+    query = (
         session.query(Instrument.instrument_id, Instrument.symbol, Instrument.name,
                       Instrument.asset_class, Instrument.currency, Instrument.market,
                       Instrument.retired_at, WatchlistItem.providers, WatchlistItem.created_at)
         .join(WatchlistItem, WatchlistItem.instrument_id == Instrument.instrument_id)
-        .order_by(Instrument.symbol).all()
     )
+    if symbol is not None:
+        query = query.filter(Instrument.symbol == symbol)
+    return query.order_by(Instrument.symbol).all()
 
 
 def watched_providers(asset_class, providers):
@@ -40,11 +42,11 @@ def watched_providers(asset_class, providers):
     return frozenset(name for name, chosen in providers.items() if chosen)
 
 
-def watchlist_spot_catalog(session):
+def watchlist_spot_catalog(items):
     """Watched, non-retired quote-priced instruments: the choices a model contract may
     reference as its underlying, with the currency each one trades in."""
     return {
         item.symbol: {"asset_class": item.asset_class, "currency": item.currency}
-        for item in watchlist_items(session)
+        for item in items
         if item.asset_class in SPOT_ASSET_CLASSES and item.retired_at is None
     }

@@ -4,9 +4,9 @@ import uuid
 from desk_runtime.functions import utcnow
 from desk_runtime.logging_config import get_logger
 from desk_runtime.streams import EventHub
-from market_data_service.config import SERVICE_NAME
+from market_data_service.config import settings
 
-log = get_logger(SERVICE_NAME)
+log = get_logger(settings.runtime.service_name)
 hub = EventHub(log)
 
 stream_id = str(uuid.uuid4())

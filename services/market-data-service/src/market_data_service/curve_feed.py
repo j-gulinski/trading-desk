@@ -1,40 +1,44 @@
 import time
 from dataclasses import dataclass
+from functools import partial
 from typing import Callable
 
-from desk_domain.curves import curve_metadata, curve_trade_roles, curve_trade_uses
+from desk_domain.curves import curve_descriptor, pricing_arrays
 from desk_pricing.curves import curve_convention
+from desk_runtime.lifecycle import stopping
 from desk_runtime.logging_config import get_logger
+
 from market_data_service import curve_store
 from market_data_service.config import (
-    CURVE_FEED_LOOP_SLEEP_SECONDS,
-    CURVE_REFETCH_SECONDS,
+    CURVE_FEED_RECHECK_SECONDS,
     CURVE_RETRY_SECONDS,
-    SERVICE_NAME,
+    settings,
 )
 from market_data_service.publisher import publish_curve
 
-log = get_logger(SERVICE_NAME)
+log = get_logger(settings.runtime.service_name)
 
 
 def wire_curve(entry):
     """The published curve: percent points plus pricing arrays in years and decimal rates."""
     points = entry["points"]
+    descriptor = curve_descriptor(entry["curve_name"])
     return {
         "provider": entry["provider"],
         "curve_name": entry["curve_name"],
-        **curve_metadata(entry["curve_name"]),
+        "curve_family": descriptor["curve_family"],
+        "display_name": descriptor["display_name"],
+        "display_qualifier": descriptor["display_qualifier"],
         "curve_basis": entry["curve_basis"],
-        "roles": list(curve_trade_roles(entry["curve_name"])),
-        "uses": list(curve_trade_uses(entry["curve_name"])),
+        "roles": descriptor["roles"],
+        "uses": descriptor["uses"],
         "currency": entry["currency"],
         "index_tenor": entry["index_tenor"],
         "as_of_date": entry["as_of_date"],
         "received_at": entry["received_at"],
         "event_time": entry["received_at"],
         "points": points,
-        "tenors": [float(point["tenor_years"]) for point in points],
-        "rates": [float(point["rate"]) / 100.0 for point in points],
+        **pricing_arrays([(point["tenor_years"], point["rate"]) for point in points]),
         **curve_convention(),
         **({"raw_payload": entry["raw_payload"]} if "raw_payload" in entry else {}),
     }
@@ -52,7 +56,7 @@ def _every(seconds):
 class CurveBuilder:
     curve_name: str
     build: Callable
-    refetch_seconds: int = CURVE_REFETCH_SECONDS
+    refetch_seconds: int = settings.curve_refetch_seconds
     request_cost: int = 1
 
 
@@ -90,31 +94,24 @@ class CurveFeed:
         self.runtime.record_success()
         return as_of
 
-    def _poll_tick(self):
+    def poll_due(self):
         if self.runtime.cooldown_seconds_left() > 0:
-            return
+            return CURVE_FEED_RECHECK_SECONDS
         for builder in self.builders.values():
+            if stopping():
+                break
             if self._next_due.get(builder.curve_name, 0) > time.monotonic():
                 continue
             as_of = None
+            # A failed curve should not block other curves due in the same round.
             if self.runtime.acquire(builder.request_cost, calls=builder.request_cost) is None:
                 as_of, _ = self.runtime.guarded(
-                    lambda: self._fetch_curve(builder), "curve_unavailable",
+                    partial(self._fetch_curve, builder), "curve_unavailable",
                     curve=builder.curve_name,
                 )
             interval = builder.refetch_seconds if as_of is not None else CURVE_RETRY_SECONDS
             self._next_due[builder.curve_name] = time.monotonic() + interval
-
-    def poll_loop(self):
-        if not self.runtime.enabled:
-            log.warning("curve_feed_disabled", provider=self.provider)
-            return
-        while True:
-            try:
-                self._poll_tick()
-            except Exception:
-                log.exception("curve_feed_tick_failed", provider=self.provider)
-            time.sleep(CURVE_FEED_LOOP_SLEEP_SECONDS)
+        return CURVE_FEED_RECHECK_SECONDS
 
     def curve_names(self):
         return sorted(self.builders)

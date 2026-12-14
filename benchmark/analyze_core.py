@@ -159,7 +159,7 @@ def budget_values(flow, metric, levels):
 
 def chart(all_points, panels, name):
     figure, axes = plt.subplots(1, len(panels), figsize=(4.4 * len(panels), 3.4), squeeze=False)
-    for axis, (flow, metric, ylabel) in zip(axes[0], panels):
+    for axis, (flow, metric, ylabel) in zip(axes[0], panels, strict=True):
         points = all_points[flow]
         levels, labels, xlabel = load_axis(flow, {level for _, level in points})
         positions = range(len(levels))

@@ -105,9 +105,14 @@ async def lifespan(app):
         timeout=aiohttp.ClientTimeout(total=PROVIDER_TIMEOUT_SECONDS),
     )
     start_task(publish_valuations())
-    yield
-    await provider.close()
-    await engine.dispose()
+    try:
+        yield
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await provider.close()
+        await engine.dispose()
 
 
 app = FastAPI(lifespan=lifespan)

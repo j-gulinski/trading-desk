@@ -5,9 +5,8 @@ import {
   freshnessHintOf,
   freshnessLabelOf,
 } from '../../config/marketData.js'
-import { formatUnitPrice } from '../../domain/formatting.js'
+import { formatAge, formatUnitPrice } from '../../domain/formatting.js'
 import {
-  formatAge,
   formatDelta,
   formatMarketSymbol,
   formatPercentDelta,

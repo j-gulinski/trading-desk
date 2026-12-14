@@ -16,7 +16,7 @@ RESULTS = Path(sys.argv[1] if len(sys.argv) > 1 else "results")
 COLORS = {"bottle-sync": "#2a78d6", "bottle-threads": "#eb6834",
           "fastapi-async": "#1baf7a", "fastapi-sync": "#eda100",
           "bottle-wsgiref": "#e87ba4", "bottle-threads-256": "#008300"}
-MARKERS = dict(zip(COLORS, "osD^vP"))
+MARKERS = dict(zip(COLORS, "osD^vP", strict=True))
 BOTTLE, FASTAPI = ("bottle-sync", "bottle-threads"), ("fastapi-async", "fastapi-sync")
 TITLES = {"s1": "S1 GET /health", "s2": "S2 GET /io, stub waits 50 ms", "s3": "S3 GET /cpu",
           "s4": "S4 POST /db, write then read", "s5": "S5 GET /health at c = 10 beside open streams"}
@@ -86,7 +86,7 @@ def table(points, scenario):
 
 def chart(points, scenario):
     figure, axes = plt.subplots(1, 2, figsize=(11, 4))
-    for ax, key, label in zip(axes, ("rps", "p95"), ("successful req/s", "p95 latency, ms")):
+    for ax, key, label in zip(axes, ("rps", "p95"), ("successful req/s", "p95 latency, ms"), strict=True):
         for variant, color in COLORS.items():
             rows = sorted((c, p[key]) for (s, v, c), p in points.items() if s == scenario and v == variant and p[key])
             if rows:

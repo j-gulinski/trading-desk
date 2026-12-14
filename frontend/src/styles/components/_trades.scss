@@ -230,6 +230,8 @@
 }
 .trade-detail__close-trade {
   position: relative;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
@@ -238,7 +240,9 @@
 }
 .trade-detail__close-confirmation {
   position: absolute;
-  top: calc(100% + var(--sp-2));
+  bottom: calc(100% + var(--sp-2));
+  max-height: calc(100dvh - 80px);
+  overflow: auto;
   right: 0;
   z-index: 3;
   width: min(340px, calc(100vw - 48px));
@@ -255,7 +259,8 @@
   color: var(--text-primary);
 
   small {
-    color: var(--text-muted);
+    color: var(--text-secondary);
+    font-size: 12px;
     line-height: 1.35;
   }
 }
@@ -282,7 +287,7 @@
 .trade-detail__close-trade-button,
 .trade-detail__close-trade-confirm,
 .trade-detail__close-trade-cancel {
-  min-height: 28px;
+  min-height: 34px;
   padding: 0 var(--sp-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -505,90 +510,14 @@
   }
 }
 
-@container page (max-width: 900px) {
-  .trade-blotter-table-wrap {
-    overflow-x: hidden;
-  }
-
-  .trade-blotter-table {
-    min-width: 0 !important;
-    table-layout: fixed;
-
-    [data-column='trade'] { width: 13%; }
-    [data-column='book'] { width: 12%; }
-    [data-column='symbol'] { width: 14%; }
-    [data-column='side'] { width: 13%; }
-    [data-column='quantity'] { width: 10%; }
-    [data-column='fairValue'] { width: 14%; }
-    [data-column='pnl'] { width: 14%; }
-    [data-column='valuation'] { width: 10%; }
-
-    [data-column='assetClass'],
-    [data-column='entry'],
-    [data-column='provider'],
-    [data-column='price'],
-    [data-column='return'],
-    [data-column='opened'],
-    [data-column='updated'] {
-      display: none;
-    }
-
-    th,
-    td {
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-  }
-}
-
-@container page (max-width: 900px) {
-  .blotter-table-panel__head .table-columns {
-    display: none;
-  }
-
-  .trade-blotter-table {
-    [data-column='trade'] { width: 15%; }
-    [data-column='symbol'] { width: 16%; }
-    [data-column='side'] { width: 15%; }
-    [data-column='quantity'] { width: 11%; }
-    [data-column='fairValue'] { width: 16%; }
-    [data-column='pnl'] { width: 16%; }
-    [data-column='valuation'] { width: 11%; }
-
-    [data-column='book'] {
-      display: none;
-    }
-  }
-}
-
 @container page (max-width: 620px) {
   .trade-blotter-table {
-    [data-column='symbol'] { width: 20%; }
-    [data-column='side'] { width: 16%; }
-    [data-column='quantity'] { width: 13%; }
-    [data-column='fairValue'] { width: 19%; }
-    [data-column='pnl'] { width: 19%; }
-    [data-column='valuation'] { width: 13%; }
-
-    [data-column='trade'] {
-      display: none;
-    }
-
     th,
     td,
     .data-table__sort {
       padding-inline: var(--sp-2);
     }
-
-    .data-table__head-note {
-      display: none;
-    }
   }
-}
-
-@container page (max-width: 620px) {
   .blotter-toolbar__select-field,
   .blotter-toolbar__select,
   .trade-tabs {
@@ -624,12 +553,20 @@
   .trade-detail__metrics {
     grid-template-columns: minmax(0, 1fr);
   }
-  .trade-detail__attribution {
-    overflow-x: auto;
-  }
   .trade-detail__attribution-head,
   .trade-detail__attribution-row {
-    min-width: 520px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+
+    > span {
+      padding: var(--sp-2);
+    }
+  }
+  .trade-detail__attribution-head > span:first-child {
+    display: none;
+  }
+  .trade-detail__attribution-row > span:first-child {
+    grid-column: 1 / -1;
+    padding-bottom: 0;
   }
   .trade-detail__footer {
     padding: var(--sp-2) var(--sp-4);

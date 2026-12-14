@@ -1,5 +1,4 @@
-import { formatSignedAmount, formatUnitPrice } from './formatting.js'
-import { toNum } from './values.js'
+import { formatAmount, formatSignedAmount, formatUnitPrice } from './formatting.js'
 
 export function catalogueFieldsOf(data) {
   return {
@@ -27,29 +26,11 @@ export function catalogueAssetClasses(schemas) {
   return Object.keys(schemas ?? {}).sort()
 }
 
-export function markForDisplay(item, value) {
-  const price = toNum(value)
-  if (ticketKindOf(item) !== 'bond' || price == null) return price
-  const face = toNum(item.terms?.face_value ?? item.faceValue)
-  return face != null && face > 0 ? price / face * 100 : price
-}
-
+// value is a quoted price from the backend (per 100 face for bonds).
 export function formatMarkAmount(item, value) {
-  const displayed = markForDisplay(item, value)
-  if (ticketKindOf(item) === 'swap') return formatSignedAmount(displayed)
-  return formatUnitPrice(displayed, item.assetClass)
-}
-
-export function sizeOf(item) {
-  const kind = ticketKindOf(item)
-  const terms = item.terms ?? {}
-  if (kind === 'swap') return toNum(terms.notional)
-  if (kind === 'bond') {
-    const face = toNum(terms.face_value)
-    const quantity = item.quantity ?? item.netQuantity ?? 1
-    return face == null ? null : face * quantity
-  }
-  return item.quantity ?? item.netQuantity ?? null
+  if (ticketKindOf(item) === 'swap') return formatSignedAmount(value)
+  if (ticketKindOf(item) === 'premium') return formatAmount(value, 4)
+  return formatUnitPrice(value, item.assetClass)
 }
 
 export function sizeLabelOf(item) {
@@ -70,7 +51,7 @@ export function valueLabelOf(item, prefix) {
     case 'swap':
       return `${prefix} NPV`
     case 'premium':
-      return `${prefix} premium / contract`
+      return `${prefix} premium / share`
     default:
       return item.assetClass === 'FX' ? `${prefix} rate` : `${prefix} price`
   }
@@ -83,7 +64,7 @@ export function positionValueLabelsOf(item) {
     case 'bond':
       return ['ENTRY / 100', 'CURRENT / 100']
     case 'premium':
-      return ['ENTRY PREMIUM', 'MODEL PREMIUM']
+      return ['ENTRY / SHARE', 'PREMIUM / SHARE']
     default:
       return item.assetClass === 'FX'
         ? ['AVG ENTRY RATE', 'MARK RATE']

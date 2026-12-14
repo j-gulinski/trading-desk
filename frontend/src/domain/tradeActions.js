@@ -6,6 +6,27 @@ export function newOpenTradeRequestId() {
   return `manual-open-${crypto.randomUUID()}`
 }
 
+export function newCloseTradeRequestId() {
+  return `manual-close-${crypto.randomUUID()}`
+}
+
+export function newReassignRequestId() {
+  return `manual-move-${crypto.randomUUID()}`
+}
+
+const ORDER_NOTES = {
+  ACCEPTED: 'Accepted',
+  EXECUTED: 'Executed',
+  BUSY: 'Service busy — try again',
+  NOT_RECEIVED: 'Not received — send again',
+  PENDING: 'Still processing — see Trades',
+}
+
+export function orderNoteOf(order) {
+  if (order?.status === 'REJECTED') return `Rejected: ${order.reason}`
+  return ORDER_NOTES[order?.status] ?? null
+}
+
 function instrumentCatalogOf(raw) {
   return (Array.isArray(raw) ? raw : [])
     .filter(
@@ -133,6 +154,7 @@ export function buildOpenTradeIntent({
   side,
   quantity,
   quote,
+  previewPrice,
 }) {
   return {
     action_type: 'OPEN_TRADE',
@@ -144,7 +166,7 @@ export function buildOpenTradeIntent({
     quantity,
     currency: quote.currency ?? 'USD',
     market_data_provider: quote.provider,
-    client_seen_price: String(quote.price),
+    client_seen_price: String(previewPrice),
     source: 'TRADING_TICKET',
   }
 }
@@ -177,22 +199,22 @@ export function buildCurveTradeIntent({
   }
 }
 
-export function buildReassignIntent(sourceBookId, targetBookId) {
+export function buildReassignIntent({ clientRequestId, sourceBookId, targetBookId }) {
   return {
     action_type: 'REASSIGN_TRADES',
     book_id: sourceBookId,
     target_book_id: targetBookId,
-    client_request_id: `manual-move-${crypto.randomUUID()}`,
+    client_request_id: clientRequestId,
   }
 }
 
-export function buildCloseTradeIntent(tradeId, clientSeenPrice) {
+export function buildCloseTradeIntent({ clientRequestId, tradeId, clientSeenPrice }) {
   return {
     action_type: 'CLOSE_TRADE',
     trade_id: tradeId,
     client_seen_price: String(clientSeenPrice),
     close_reason: 'MANUAL_CLOSE',
-    client_request_id: crypto.randomUUID(),
+    client_request_id: clientRequestId,
   }
 }
 
@@ -201,6 +223,7 @@ const DIRECTION_BY_EVENT = {
   TRADE_CLOSED: { direction: 'OUT', label: 'TRADE_OUT', tone: 'stale' },
   TRADE_REASSIGNED: { direction: 'MOVED', label: 'REASSIGNED', tone: 'info' },
   ACTION_REJECTED: { direction: 'REJECTED', label: 'REJECTED', tone: 'down' },
+  ACTION_FAILED: { direction: 'REJECTED', label: 'FAILED', tone: 'down' },
 }
 
 export function intentRowsOf(events) {

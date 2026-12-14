@@ -5,7 +5,6 @@ import EmptyState from '../EmptyState.jsx'
 import LoadingSkeleton from '../LoadingSkeleton.jsx'
 import { useQuoteHistory } from '../../hooks/useQuoteHistory.js'
 import {
-  formatAge,
   formatAsOfDate,
   formatDelta,
   formatMarketSymbol,
@@ -14,9 +13,11 @@ import {
 } from '../../domain/marketFormat.js'
 import {
   directionOf,
+  formatAge,
   formatClockTime,
   formatUnitPrice,
 } from '../../domain/formatting.js'
+import { priceChangeOf } from '../../domain/marketData.js'
 import { providerLabel } from '../../config/providers.js'
 import {
   freshnessPillLevelOf,
@@ -66,19 +67,8 @@ function normalizeHistory(rows) {
   }))
 }
 
-function changeFrom(point, previous) {
-  if (!Number.isFinite(point.mark) || !Number.isFinite(previous?.mark)) {
-    return { delta: null, percent: null }
-  }
-  const delta = point.mark - previous.mark
-  return {
-    delta,
-    percent: previous.mark === 0 ? null : (delta / Math.abs(previous.mark)) * 100,
-  }
-}
-
 function HistoryItem({ point, previous, instrument, reference }) {
-  const change = changeFrom(point, previous)
+  const change = priceChangeOf(previous?.mark, point.mark)
   const tone = directionOf(change.delta)
   const eventTime = point.providerTimestampMs ?? point.receivedAtMs
   return (

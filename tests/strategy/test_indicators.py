@@ -1,8 +1,4 @@
-"""Incremental indicators agree with the appendix A reference on every bar.
-
-Where the reference has NaN (warm-up), the indicator must return None; everywhere else
-the values agree within a relative tolerance of 1e-9.
-"""
+"""Compare every bar with Appendix A, using fresh two-pass windows for long-run volatility."""
 
 import math
 
@@ -25,8 +21,7 @@ def price(request, trend_series, range_series):
 def assert_matches(actual, expected):
     """Checks the warm-up mask and the value on every bar, naming the first bar that differs."""
     expected = expected.tolist()
-    assert len(actual) == len(expected)
-    for t, (a, e) in enumerate(zip(actual, expected)):
+    for t, (a, e) in enumerate(zip(actual, expected, strict=True)):
         if math.isnan(e):
             assert a is None, f"bar {t}: expected warm-up None, got {a}"
         else:
@@ -71,6 +66,7 @@ def test_rolling_extremes_match_donchian(price, n):
 @pytest.mark.parametrize("n", [5, 14, 30])
 def test_rsi_matches_reference(price, n):
     assert_matches(run(Rsi(n), price), reference.rsi(price, n))
+
 
 LONG = 300_000
 

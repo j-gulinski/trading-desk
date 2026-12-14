@@ -49,7 +49,6 @@ export default function TradeTable({
       onRowClick={(row) => onSelect(row.trade.id)}
       caption={caption}
       tableClassName="trade-blotter-table"
-      wrapClassName="trade-blotter-table-wrap"
       minWidth={960}
     />
   )

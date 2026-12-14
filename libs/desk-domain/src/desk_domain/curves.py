@@ -15,9 +15,6 @@ class CurvePoint:
     source_as_of: date | None
 
 
-DISCOUNT = "DISCOUNT"
-PROJECTION = "PROJECTION"
-
 GOVERNMENT_BONDS = "GOVERNMENT_BONDS"
 INTEREST_RATE_SWAPS = "INTEREST_RATE_SWAPS"
 OVERNIGHT_INDEX = "OVERNIGHT_INDEX"
@@ -29,11 +26,7 @@ EUR_GOVERNMENT_BONDS_AAA = "EUR_GOVERNMENT_BONDS_AAA"
 EUR_GOVERNMENT_BONDS_ALL = "EUR_GOVERNMENT_BONDS_ALL"
 USD_GOVERNMENT_BONDS = "USD_GOVERNMENT_BONDS"
 
-CURVE_BASES = {
-    GOVERNMENT_BONDS: (DISCOUNT, PROJECTION),
-    INTEREST_RATE_SWAPS: (DISCOUNT, PROJECTION),
-    OVERNIGHT_INDEX: (DISCOUNT, PROJECTION),
-}
+CURVE_BASES = frozenset((GOVERNMENT_BONDS, INTEREST_RATE_SWAPS, OVERNIGHT_INDEX))
 
 CURVE_CATALOG = {
     EUR_RISK_FREE: {
@@ -102,11 +95,6 @@ CURVE_CATALOG = {
 }
 
 
-def curve_provider(curve_name):
-    definition = CURVE_CATALOG.get(curve_name)
-    return definition.get("provider") if definition else None
-
-
 def curve_currency(curve_name):
     definition = CURVE_CATALOG.get(curve_name)
     return definition.get("currency") if definition else None
@@ -120,30 +108,32 @@ def curve_names_for_provider(provider):
     )
 
 
-def curve_roles(curve_basis):
-    return CURVE_BASES.get(curve_basis, ())
-
-
-def curve_trade_uses(curve_name):
-    return CURVE_CATALOG.get(curve_name, {}).get("uses", ())
-
-
-def curve_trade_roles(curve_name):
-    return tuple(sorted({use.rsplit(":", 1)[-1] for use in curve_trade_uses(curve_name)}))
-
-
-def curve_metadata(curve_name):
+def curve_descriptor(curve_name):
+    """The trade roles and uses a curve serves and its display names, as published and stored."""
     definition = CURVE_CATALOG.get(curve_name)
     if definition is None:
         return {
+            "roles": [],
+            "uses": [],
             "curve_family": None,
             "display_name": curve_name,
             "display_qualifier": None,
         }
     return {
+        "roles": sorted({use.rsplit(":", 1)[-1] for use in definition["uses"]}),
+        "uses": list(definition["uses"]),
         "curve_family": definition["family"],
         "display_name": definition["display_name"],
         "display_qualifier": definition["display_qualifier"],
+    }
+
+
+def pricing_arrays(points):
+    """Pricing arrays from (tenor in years, rate in percent) pairs: tenors in years and rates
+    as decimal fractions."""
+    return {
+        "tenors": [float(tenor) for tenor, _ in points],
+        "rates": [float(rate) / 100.0 for _, rate in points],
     }
 
 
