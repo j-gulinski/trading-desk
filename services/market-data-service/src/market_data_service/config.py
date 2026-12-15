@@ -21,8 +21,10 @@ AUTH_FAILURE_COOLDOWN_SECONDS = 300
 TRANSIENT_ERROR_BACKOFF_SECONDS = 10
 SYMBOL_SEARCH_CACHE_SECONDS = 600
 SYMBOL_SEARCH_RESULT_LIMIT = 10
-# Limit a backfill to one Twelve Data time_series request.
+# The longest stored-quote range one history request reads, in minutes and in rows.
 QUOTE_HISTORY_RANGE_LIMIT = 5000
+# Most closed bars one bar history request returns; one Twelve Data request holds at most 5000.
+BAR_HISTORY_MAX_LIMIT = 5000
 QUOTE_HISTORY_DEFAULT_LIMIT = 60
 QUOTE_HISTORY_MAX_LIMIT = 200
 

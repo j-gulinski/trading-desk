@@ -4,9 +4,10 @@ import bottle
 from bottle import request, response
 
 from market_data_service import (
-    curve_service, feeds, quote_board, quote_service, symbol_search,
+    bar_service, curve_service, feeds, quote_board, quote_service, symbol_search,
 )
 from market_data_service.config import (
+    BAR_HISTORY_MAX_LIMIT,
     QUOTE_HISTORY_DEFAULT_LIMIT,
     QUOTE_HISTORY_MAX_LIMIT,
     QUOTE_HISTORY_RANGE_LIMIT,
@@ -99,8 +100,33 @@ def get_quote_history(provider, symbol):
     if since < now - timedelta(minutes=QUOTE_HISTORY_RANGE_LIMIT):
         return json_error(f"from must be within the last {QUOTE_HISTORY_RANGE_LIMIT} minutes", 400)
     return json_response(
-        quote_service.get_quote_history_since(provider, symbol, since, now, query_flag("raw"))
+        quote_service.get_quote_history_since(provider, symbol, since, query_flag("raw"))
     )
+
+
+@app.route("/capabilities")
+def get_capabilities():
+    return json_response(bar_service.capabilities())
+
+
+@app.route("/bars/<provider>/<symbol>/history")
+def get_bar_history(provider, symbol):
+    try:
+        interval = int(query_text("interval_seconds", ""))
+        limit = int(query_text("limit", "300"))
+        max_missing = int(query_text("max_missing", "0"))
+    except (TypeError, ValueError):
+        return json_error("interval_seconds, limit and max_missing must be integers", 400)
+    if not 1 <= limit <= BAR_HISTORY_MAX_LIMIT:
+        return json_error(f"limit must be between 1 and {BAR_HISTORY_MAX_LIMIT}", 400)
+    if max_missing < 0:
+        return json_error("max_missing must not be negative", 400)
+    body, error, status = bar_service.bar_history(
+        provider.strip().upper(), symbol.strip().upper(), interval, limit, max_missing, utcnow(),
+    )
+    if error is not None:
+        return json_error(error, status)
+    return json_response(body)
 
 
 def _parse_instant(text):

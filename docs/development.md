@@ -8,7 +8,7 @@ when you need to trace a request. The [API](api.md) describes the wire format an
 
 Follow [Run locally](../README.md#run-locally). Compose runs Alembic before starting the services.
 `tools/check_stack.py` reads readiness, metrics, three streams and response shapes. An empty
-database can pass with zero positions. **System Overview** shows six services plus PostgreSQL.
+database can pass with zero positions. **System Overview** shows seven services plus PostgreSQL.
 
 1. In **Market Data**, find a published discount curve. Try USD risk-free from EIOPA. The
    first download needs internet access. With no curve yet, use the offline checks below.

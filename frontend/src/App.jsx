@@ -4,12 +4,13 @@ import AppShell from './layout/AppShell.jsx'
 
 export default function App() {
   const path = useHashRoute()
-  const route = findRoute(path)
+  const [section, ...rest] = path.split('/')
+  const route = findRoute(section)
   const Page = route.component
 
   return (
     <AppShell route={route}>
-      <Page />
+      <Page subpath={rest.join('/')} />
     </AppShell>
   )
 }

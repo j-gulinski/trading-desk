@@ -14,7 +14,7 @@ def check(gateway):
         if not condition:
             raise RuntimeError(message)
 
-    for service in ("market-data", "pricing", "trade-action", "books", "blotter", "monitoring"):
+    for service in ("market-data", "pricing", "trade-action", "books", "blotter", "monitoring", "strategy"):
         ready = get(f"{service}/health/ready")
         require(ready["status"] == "UP", f"{service} is not ready")
         require(isinstance(get(f"{service}/metrics"), dict), f"{service} metrics unavailable")
@@ -32,6 +32,9 @@ def check(gateway):
     require(all(t["status"] == "ACTIVE" for t in page["trades"]), "active filter ignored")
     require(all(not v["valuation_payload"].get("final") for v in live), "final in live snapshot")
     require(get("trade-action/queue/status")["worker"] == "running", "order worker unavailable")
+    require(isinstance(get("strategy/catalog"), list), "strategy catalog unavailable")
+    require(isinstance(get("strategy/strategies"), list), "strategy list unavailable")
+    require(get("strategy/intervals").get("TWELVE_DATA"), "strategy bar intervals unavailable")
     print(f"PASS {len(quotes['spots'])} quotes, {len(live)} live valuations, {len(page['books'])} books")
 
 

@@ -7,6 +7,7 @@ const PATHS = {
   valuations: 'M12 3v18M7 8a5 5 0 0 1 10 0c0 3-10 2-10 5a5 5 0 0 0 10 0',
   books: 'M4 5a2 2 0 0 1 2-2h5v18H6a2 2 0 0 1-2-2zM13 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-5z',
   trades: 'M4 6h16M4 12h16M4 18h10',
+  strategies: 'M4 20h16M6 16V9m4 7V5m4 11v-5m4 5V7',
 }
 
 export default function RouteIcon({ path }) {

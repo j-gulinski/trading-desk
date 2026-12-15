@@ -18,6 +18,7 @@ MONITORED_SERVICES = (
     ("books-service", 8004),
     ("blotter-service", 8006),
     ("trade-action-service", 8008),
+    ("strategy-service", 8009),
 )
 
 

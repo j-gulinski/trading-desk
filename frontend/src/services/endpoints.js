@@ -60,4 +60,13 @@ export const endpoints = {
     stream: '/api/trade-action/trade-stream',
     termSchemas: '/api/trade-action/instruments/term-schemas',
   },
+  strategy: {
+    catalog: '/api/strategy/catalog',
+    intervals: '/api/strategy/intervals',
+    list: '/api/strategy/strategies',
+    strategy: (strategyId) => `/api/strategy/strategies/${encodeURIComponent(strategyId)}`,
+    bars: (strategyId) => `/api/strategy/strategies/${encodeURIComponent(strategyId)}/bars`,
+    state: (strategyId) => `/api/strategy/strategies/${encodeURIComponent(strategyId)}/state`,
+    preview: '/api/strategy/strategies/preview',
+  },
 }

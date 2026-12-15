@@ -5,11 +5,20 @@
 Agree one small slice, implement and verify it, then let the owner review. Do not turn
 examples into extra requirements. Do not commit or push unless asked.
 
-README.md and docs/ are the project documentation. Keep the Mermaid schema in docs/data-model.md
-consistent with the ORM. Update README.md or the relevant docs/ page when behavior or setup
-changes. Explain significant design decisions in docs/architecture.md. Do not create phase reports,
-roadmaps, workshop plans or collections of scenario files. This file contains agent
-instructions, not a second project guide.
+This file contains agent instructions, not a second project guide.
+
+## Documentation
+
+README.md and docs/ describe the project as it is now, for a developer new to it:
+
+- README.md: what the desk is, how to run it, its services and how data flows between them.
+- docs/architecture.md: significant design decisions and why they were made.
+- docs/api.md: the HTTP and stream contract.
+- docs/data-model.md: the Mermaid schema, consistent with the ORM, and the migrations.
+
+Update the affected page in the same slice as the behavior or setup change. Do not write change
+history, assignment references, deviation notes, phase reports, roadmaps, workshop plans or
+collections of scenario files; report how a change meets an assignment to the owner instead.
 
 ## Code
 
@@ -43,5 +52,6 @@ compilation and applicable frontend build/lint/dead-code checks. Run `tools/chec
 against the running stack for read-only health, response shape and stream checks. Keep imports from the old app/shared package
 layout absent. Report what passed and what could not be exercised.
 
-Do not add documentation or test scaffolding merely to demonstrate a pattern. Add a focused
-repeatable check only when it protects meaningful behavior that is otherwise difficult to verify.
+Write only the tests an assignment requires, plus focused checks of behavior that is hard to
+verify by hand. Adapt an existing test before adding a new one. Do not add documentation or test
+scaffolding merely to demonstrate a pattern.

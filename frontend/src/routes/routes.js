@@ -6,6 +6,7 @@ import MarketData from '../views/MarketData/MarketData.jsx'
 import Valuations from '../views/Valuations/Valuations.jsx'
 import Books from '../views/Books/Books.jsx'
 import Trades from '../views/Trades/Trades.jsx'
+import Strategies from '../views/Strategies/Strategies.jsx'
 
 export const ROUTES = [
   { path: '', label: 'System Overview', subtitle: 'service health, streams & errors', group: 'SYSTEM', component: SystemOverview },
@@ -17,6 +18,7 @@ export const ROUTES = [
   { path: 'valuations', label: 'Valuations & Risk', subtitle: 'position value, PnL, alpha & beta', group: 'TRADING', component: Valuations },
   { path: 'books', label: 'Books', subtitle: 'manage trading books', group: 'TRADING', component: Books },
   { path: 'trades', label: 'Trades & PnL', subtitle: 'operational blotter — trades, valuations & audit', group: 'TRADING', component: Trades },
+  { path: 'strategies', label: 'Strategies', subtitle: 'bar series, indicators & signal states', group: 'TRADING', component: Strategies },
 ]
 
 export const GROUP_ORDER = ['SYSTEM', 'TRADING']

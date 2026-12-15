@@ -1,7 +1,6 @@
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
 from sqlalchemy.exc import DataError, IntegrityError
 
 from desk_runtime.db import session_scope
@@ -108,7 +107,6 @@ def _new_observation(row, quote):
 def _snapshot_id(session, quote, now):
     """The snapshot of this observation: one stored already or a new one, flushed before the
     board row points at it."""
-    _lock_pair_snapshots(session, quote.provider, quote.symbol)
     stored = _stored_observation(session, quote)
     if stored is not None:
         return stored.snapshot_id
@@ -125,15 +123,8 @@ def _snapshot_id(session, quote, now):
     return snapshot_id
 
 
-def _lock_pair_snapshots(session, provider, symbol):
-    """Serializes snapshot inserts of one pair until the transaction ends: without a unique key,
-    a board write and a history backfill could otherwise both add the same minute."""
-    lock_key = func.hashtext(f"snapshots:{provider}:{symbol}")
-    session.execute(select(func.pg_advisory_xact_lock(lock_key)))
-
-
 def _stored_observation(session, quote):
-    """The snapshot holding this provider time and price already, e.g. from a history backfill."""
+    """The snapshot holding this provider time and price already, e.g. after its board row was removed."""
     if quote.provider_timestamp is None:
         return None
     return (
@@ -164,41 +155,6 @@ def last_price_before(provider, symbol, before):
         return None if row is None else (row.last or row.mid)
 
 
-def store_history(quotes):
-    """Adds history snapshots for provider times the pair does not hold yet.
-
-    The quote board row is left as it is and nothing is published. Returns how many were added.
-    """
-    if not quotes:
-        return 0
-    provider, symbol = quotes[0].provider, quotes[0].symbol
-    oldest = min(quote.provider_timestamp for quote in quotes)
-    newest = max(quote.provider_timestamp for quote in quotes)
-    with session_scope() as session:
-        _lock_pair_snapshots(session, provider, symbol)
-        bar_minutes = session.query(MarketDataSnapshot.provider_timestamp).filter(
-            MarketDataSnapshot.provider == provider,
-            MarketDataSnapshot.symbol == symbol,
-            MarketDataSnapshot.provider_timestamp.between(oldest, newest),
-        )
-        stored = {minute for (minute,) in bar_minutes}
-        fresh = {}
-        for quote in quotes:
-            if quote.provider_timestamp not in stored:
-                fresh.setdefault(quote.provider_timestamp, quote)
-        now = utcnow()
-        session.add_all(
-            MarketDataSnapshot(
-                snapshot_id=uuid.uuid4(),
-                created_at=now,
-                raw_payload=quote.raw_payload,
-                **{field: getattr(quote, field) for field in QUOTE_FIELDS},
-            )
-            for quote in fresh.values()
-        )
-        return len(fresh)
-
-
 def board_rows():
     with session_scope() as session:
         rows = (
@@ -220,16 +176,6 @@ def board_rows():
             }
             for row, raw_payload in rows
         ]
-
-
-def oldest_provider_time(provider, symbol, since):
-    """The earliest provider time the pair holds at or after `since`, or None."""
-    with session_scope() as session:
-        return session.query(func.min(MarketDataSnapshot.provider_timestamp)).filter(
-            MarketDataSnapshot.provider == provider,
-            MarketDataSnapshot.symbol == symbol,
-            MarketDataSnapshot.provider_timestamp >= since,
-        ).scalar()
 
 
 def quote_history(provider, symbol, limit, include_raw=False, since=None):

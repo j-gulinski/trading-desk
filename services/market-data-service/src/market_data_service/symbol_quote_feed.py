@@ -40,7 +40,14 @@ class PollSchedule:
 
 
 class SymbolQuoteFeed(ABC):
-    """Polls one provider for every watchlist, open-trade and benchmark symbol it serves."""
+    """Polls one provider for every watchlist, open-trade and benchmark symbol it serves.
+
+    `ticks` says its quotes are observations at their own time, usable to build bars;
+    `bar_intervals` lists the closed bars, in seconds, that `bars` fetches from the provider.
+    """
+
+    ticks = True
+    bar_intervals = ()
 
     def __init__(self, provider, runtime, client):
         self.provider = provider
@@ -75,6 +82,17 @@ class SymbolQuoteFeed(ABC):
     @abstractmethod
     def market_states(self, symbols):
         """Counts of open, closed and unknown markets."""
+
+    def bars(self, entry, interval_seconds, count):
+        """The last `count` closed provider bars, oldest first; (bars, error, http_status)."""
+        raise NotImplementedError(f"{self.provider} serves no bars")
+
+    def market_open(self, entry):
+        """True or False when the provider says whether the symbol's market is open, else None."""
+        return None
+
+    def capabilities(self):
+        return {"ticks": self.ticks, "bar_intervals": list(self.bar_intervals)}
 
     def entries(self):
         return quote_board.entries_for(self.provider)

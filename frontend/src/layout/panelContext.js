@@ -4,6 +4,7 @@ export const PANEL_ID = {
   newTrade: 'new-trade',
   books: 'books',
   tradeDetail: 'trade-detail',
+  strategies: 'strategies',
 }
 
 const PanelContext = createContext(null)

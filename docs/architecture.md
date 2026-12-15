@@ -16,6 +16,7 @@ PostgreSQL database, with explicit [write responsibilities](data-model.md#writer
 | [Pricing](../services/pricing-service/src/pricing_service/valuation_engine.py) | Previews, marks, P&L, final valuations and risk | Market and trade streams, startup snapshot |
 | [Blotter](../services/blotter-service/src/blotter_service/service.py) | Trade lists, details and portfolio totals | Ledger, valuation stream, history and FX rates |
 | [Monitoring](../services/monitoring-service/src/monitoring_service) | Health and diagnostics | HTTP probes, metrics, shared logs and audit rows |
+| [Strategy](../services/strategy-service/src/strategy_service/engine/runner.py) | Bar series and strategy states, in memory | Market Data watchlist, capabilities, quote and bar history over HTTP |
 
 ## 1. Market inputs and valuation
 
@@ -118,6 +119,27 @@ A matching trade and book are required before using a live value.
 Only the trade stream supports replay. [HTTP and SSE contracts](api.md) list event names,
 reconnect parameters and status codes.
 
+## Strategies
+
+| Decision | Why |
+|---|---|
+| Strategies and bar series live in memory | Strategy has no tables, so a restart starts empty. The shared runtime opens a one-connection pool because readiness checks the database. |
+| History comes from Market Data over HTTP, not from its tables | Market Data owns its storage and knows nothing about strategies. |
+| The provider's own bars, when it serves them | A provider bar is not rebuilt from minute closes: an AAPL hour starts at :30, its daily close is the official close, an FX day starts at 07:00 in Sydney, so at 20:00 UTC in December and 21:00 UTC in July. Only the connector knows the provider's format and grid, so it computes each bar's start and end and leaves out a bar still running. |
+| Provider bars are stored in Market Data | Bars survive a restart, a second strategy or a preview reads them without spending credits, and other consumers can read them. Quotes keep their own table, so spot prices and quote history are unaffected. |
+| Freshness from the bars' own grid, without a calendar | The next bar starts a whole number of intervals after the newest stored start, which holds for :30 hours and for days. Market Data asks the provider when bars are missing, again every 30 seconds while the market is open (Twelve Data publishes a minute bar 30 to 45 seconds after it ends), and with the market closed until a request brings no newer bar. A late bar or a holiday shows `UNCONFIRMED` or `MARKET_CLOSED` instead of a retry loop. |
+| A preview tolerates one missing bar, creation none | Editing parameters re-runs the preview often, and one bar behind costs no credit. A created strategy asks for every closed bar so its start is current. |
+| Each new strategy asks for the latest history | The series is shared; otherwise a strategy created an hour later would warm up on bars from the first load. Only observations newer than the series holds are added, and a strategy created while its series is loading waits for that load. |
+| Provider bars of 5 minutes or longer are requested after they close | The next request waits until the next bar end on the newest bar's grid, plus 60 seconds for the provider's delay, at most an hour. One-minute bars are not refreshed this way. |
+| Signal and position are separate | Replaying history and continuing gives the same signals as one run, so the signal carries over. A position needs a decision after start, so it opens on the next change to `LONG`. |
+| The historical simulation is fixed at warm-up | It describes the bars before start; positions since start are counted separately. A `LONG` still running at start is `UNFINISHED` and stays out of the hit rate. |
+| History starts 4,990 minutes back, measured before each attempt | Market Data rejects a `from` older than 5,000 minutes by its own clock. A start fixed at the first attempt would fall outside that window on a later retry. |
+| One bar series per provider, symbol and interval | Strategies on the same key see the same bars. Deleting the last strategy removes the series. |
+| One runner thread owns series and strategies | Bottle and the history thread send messages to one queue. After each message the runner replaces a snapshot, which Bottle reads. The runner takes no locks and makes no HTTP calls, and ignores a history result for a series deleted in the meantime. |
+| Warm-up on the last 300 closed bars | Memory per series stays bounded. EMA and RSI depend on their starting bar, so they match a replay of those bars, not of the whole history. |
+| Signal results come from the service | `/bars` and the preview share one simulation function, so both report the same signals and summary. The browser only draws the results. |
+| A preview replays history in the request thread | It runs the warm-up code on a new strategy and series that the runner never sees, so a preview cannot change a running strategy. The form waits 400 ms after the last change. |
+
 ## Design decisions in Python
 
 | Constraint | Implementation | Consequence |
@@ -173,7 +195,7 @@ A provider error or exhausted budget can delay an update. A position keeps its o
 | Adapter | Inputs used |
 |---|---|
 | Finnhub | JSON `/quote` for last price and previous close, `/search` and `/stock/market-status` for US listings |
-| Twelve Data | JSON `/time_series` for completed one-minute bars stamped at minute end, `/market_state`, `/symbol_search` |
+| Twelve Data | JSON `/time_series` for quotes (one-minute closes stamped at minute end) and for closed bars from 1 min to 1 day, `/market_state`, `/symbol_search` |
 | NBP | JSON `/exchangerates/tables/a` for PLN per currency and `/cenyzlota` for gold |
 | ECB | CSV `/data/EXR/D.<currencies>.EUR.SP00.A` for EUR fixings, `/data/YC/B.U2.EUR.4F.<dataset>.SV_C_YM.<tenors>` for EUR curves |
 | FRED | JSON `/series/observations` for [DGS1MO through DGS30](../services/market-data-service/src/market_data_service/providers/fred/curves.py) mapped to Treasury tenors |

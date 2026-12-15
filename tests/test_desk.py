@@ -105,3 +105,34 @@ def test_missing_rate_resets_the_window_instead_of_sampling_partial_pnl():
         if amount is None:
             assert book["status"] == portfolio["status"] == "MISSING_FX"
     assert book["observations"] == portfolio["observations"] == 0
+
+
+def test_twelve_data_bars_leave_out_the_running_bar_and_end_days_on_the_provider_grid():
+    from market_data_service.providers.twelve_data.normalizer import normalize_bars
+
+    now = datetime(2026, 12, 15, 20, 30, tzinfo=timezone.utc)
+    ohlc = {"open": "1.1", "high": "1.2", "low": "1.0", "close": "1.15"}
+    hours = normalize_bars("AAPL", "EQUITY", "USD", 3600, {
+        "meta": {"currency": "USD", "exchange_timezone": "America/New_York"},
+        "values": [{"datetime": "2026-12-15 20:30:00", **ohlc}, {"datetime": "2026-12-15 19:30:00", **ohlc}],
+    }, now)
+    assert [(bar.start_time.hour, bar.start_time.minute, bar.end_time.hour) for bar in hours] == [(19, 30, 20)]
+
+    equity_day = normalize_bars("AAPL", "EQUITY", "USD", 86400, {
+        "meta": {"currency": "USD", "exchange_timezone": "America/New_York"},
+        "values": [{"datetime": "2026-12-15", **ohlc}, {"datetime": "2026-12-14", **ohlc}],
+    }, now)
+    assert [(bar.start_time, bar.end_time) for bar in equity_day] == [(
+        datetime(2026, 12, 14, 5, tzinfo=timezone.utc), datetime(2026, 12, 15, 5, tzinfo=timezone.utc),
+    )]
+    assert equity_day[0].close == Decimal("1.15")
+
+    fx_days = normalize_bars("EURUSD", "FX", "USD", 86400, {
+        "meta": {"currency_quote": "US Dollar"},
+        "values": [{"datetime": "2026-12-16", **ohlc}, {"datetime": "2026-12-15", **ohlc}],
+    }, now)
+    assert [(bar.start_time, bar.end_time) for bar in fx_days] == [(
+        datetime(2026, 12, 14, 20, tzinfo=timezone.utc), datetime(2026, 12, 15, 20, tzinfo=timezone.utc),
+    )]
+    july = normalize_bars("EURUSD", "FX", "USD", 86400, {"values": [{"datetime": "2026-07-15", **ohlc}]}, now)
+    assert july[0].start_time == datetime(2026, 7, 14, 21, tzinfo=timezone.utc)

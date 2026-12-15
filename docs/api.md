@@ -58,13 +58,14 @@ stale price. The price tolerance still applies and missing inputs block executio
 
 | Prefix | Operations |
 |---|---|
-| `/market-data` | GET `/providers`, `/symbols/search?q=…`, `/snapshot`, `/curves`, `/curves/<provider>`, `/curves/<provider>/<name>/<date>` |
+| `/market-data` | GET `/providers`, `/capabilities`, `/symbols/search?q=…`, `/snapshot`, `/curves`, `/curves/<provider>`, `/curves/<provider>/<name>/<date>` |
 | `/market-data` | GET or POST `/watchlist`, DELETE `/watchlist/<symbol>?provider=…`, POST `/refresh?symbol=EURUSD&provider=TWELVE_DATA`. Refresh requires a symbol. |
 | `/pricing` | GET `/valuations` and `/valuations/<trade_id>` for current active valuations only. A retired ID returns 404. GET `/book-risk` and `/curves/<name>/at?maturity_years=5`. Curve previews use ticket limits (up to 50 years, optional `payments_per_year` from 1 to 12 or `index_tenor` of 3M or 6M). |
 | `/books` | GET or POST `/books`, GET, PUT or DELETE `/books/<book_id>`. Supply `name` and `expected_asset_class` on creation. Deactivation requires an empty active book. |
 | `/blotter` | GET `/books/summary?currency=PLN` for converted P&L, `/trades` for a page or `/trades/overview` for a page plus global book counts. |
 | `/blotter` | GET `/trades/<trade_id>` with its latest valuation, `/trades/<trade_id>/valuations` and `/trades/<trade_id>/audit-logs` for up to 100 recent records each. |
 | `/monitoring` | GET `/status`, `/audits?correlation_id=…`, `/logs?service=…` |
+| `/strategy` | GET `/catalog`, `/intervals`, GET or POST `/strategies`, POST `/strategies/preview`, GET or DELETE `/strategies/<id>`, GET `/strategies/<id>/state` and `/strategies/<id>/bars?limit=…` (1–300, default 300). |
 
 On a trade valuation, `fair_value` is the full position value and `quoted_price` follows
 the instrument's display convention. Pricing also publishes the full amount as `market_value`.
@@ -82,9 +83,83 @@ the **opening** order. Use order status for closes, moves and rejections. The UI
 250 rows at a time by lifecycle. Its book, asset and text filters work on loaded rows.
 
 `GET /market-data/quotes/<provider>/<symbol>/history` accepts either `limit` (1–200, default 60)
-or `from` (an ISO timestamp within 5,000 minutes, URL-encode any plus sign). Range reads can
-backfill earlier minute bars for a watched Twelve Data symbol and consume credits. Inspect
-`backfill` and `truncated`. Rows are newest first. Missing minutes can reflect market closures.
+or `from` (an ISO timestamp within 5,000 minutes, URL-encode any plus sign). It returns stored
+quotes, newest first, with `truncated` when the range holds more than 5,000 rows. Missing minutes
+can reflect market closures.
+
+`GET /market-data/capabilities` lists, per provider, `ticks` (its quotes can be built into bars)
+and `bar_intervals` (the closed provider bars it serves, in seconds). Twelve Data serves 60, 300,
+900, 3,600 and 86,400; Finnhub serves ticks only.
+
+`GET /market-data/bars/<provider>/<symbol>/history?interval_seconds=…&limit=…&max_missing=…`
+returns up to `limit` (1–5,000, default 300) closed provider bars, oldest first, each with
+`start_time`, `end_time`, `open`, `high`, `low`, `close` and `received_at`. Bars follow the
+provider's grid: an AAPL hour starts at :30, an equity day ends at midnight in the exchange's time
+zone, and an FX or commodity day starts at 07:00 in Sydney (20:00 or 21:00 UTC). The response also has `last_close` (the newest
+bar's end), `expected_close` (the newest bar end that should have passed on that grid),
+`market_open` (null when unknown), `error` and `freshness`:
+
+- `FRESH`: bars are stored and at most `max_missing` (default 0) are missing before
+  `expected_close`;
+- `STALE`: more are missing and the provider request failed or was refused;
+- `MARKET_CLOSED`: more are missing and the provider reports the market closed;
+- `UNCONFIRMED`: more are missing and the provider had no newer bar.
+
+Market Data asks the provider, at one credit a request, when fewer than `limit` bars are stored,
+more than `max_missing` are missing or the market is closed, and stores what it gets. While the
+market is open it asks again every 30 seconds as long as bars are missing; while it is closed, it
+asks until a request brings no newer bar. Non-integer parameters or a `limit` out of range return 400, an unknown provider 404,
+an interval the provider does not serve or a pair not on its watchlist 409, and a provider
+failure with no bar stored 503.
+
+### Strategies
+
+`GET /strategy/intervals` lists the bar intervals a strategy can use with each provider: the
+provider's own bars and, when it sends ticks, tick, 60, 300 and 900 seconds built from quotes.
+A quote falls in the bar `floor(provider_timestamp / interval)`, and the first quote of a later
+interval closes that bar. The price is `last`, or the bid–ask midpoint when `last` is missing.
+Interval 0 makes every quote a bar. Gaps create no empty bars. An observation without a usable
+price, or whose time repeats or goes back, is rejected; the log counts rejections by reason.
+
+`POST /strategy/strategies` takes `type`, `market_data_provider` (`FINNHUB` or `TWELVE_DATA`),
+`symbol`, optional `params` and optional `bar_interval_seconds` (default 60, one of that
+provider's intervals). Missing parameters take the catalog defaults. The asset class comes from
+the watchlist; a supplied `asset_class` must match it. Creation returns 201 with the strategy
+state, even while the bars are still loading. An invalid type, parameter or interval returns 400,
+a pair not on that provider's watchlist 409, and 503 when Market Data does not answer or the
+runner is busy.
+
+GET and DELETE `/strategy/strategies/<id>` return the configuration: `strategy_id`, `type`,
+`params`, `symbol`, `market_data_provider`, `asset_class`, `bar_interval_seconds`, `status` and
+`created_at`. The state (from `/state`, the list and creation) adds `state` (the signal: `WAIT`,
+`FLAT` or `LONG`), `position` (`FLAT` or `LONG`), `reason`, `indicators`, `warmup`
+(`required_bars`, `bars_seen`, `ready`, `source`), `last_bar_time`, `last_price`, `data_kind`
+(`BARS` from the provider or `QUOTES` built into bars), `data_status` (`CATCHING_UP` or
+`HISTORY`), `data_freshness` (the `freshness` of the last bar history, null for quotes),
+`last_data_time` (provider time of the newest quote or bar end), `last_data_received_at`,
+`last_data_age_seconds` and `last_error`. The signal continues from the warm-up history; the
+position opens only on a change to `LONG` on a bar closed after `created_at`.
+
+`/strategy/strategies/<id>/bars` returns closed bars, each with `bar_time`, `end_time`, `open`,
+`high`, `low`, `close`, `quotes`, `source`, `complete: true` and the `indicators`, `state` and
+`reason` after that bar. `open_bar` is the bar still being built, with `complete: false`, or null
+when none is (always for provider bars). The response also has:
+
+- `historical_simulation`: `signals` and `summary` on the bars closed before `created_at`, fixed
+  at warm-up (null until then). A signal has `entry_time`, `entry_price`, `entry_reason`,
+  `exit_time`, `exit_price`, `exit_reason`, `bars`, `return` as a fraction and `status`: `CLOSED`,
+  or `UNFINISHED` when still `LONG` at the last bar, marked at its close and left out of `closed`,
+  `wins` and `hit_rate`. The summary also has `signals`, `strategy_return`,
+  `buy_and_hold_return`, `long_bars`, `bars`, `from` and `to`, counted from the first ready bar.
+- `since_start`: `started_at`, `positions` (the same fields, `status` `OPEN` or `CLOSED`) and a
+  summary with `bars` closed since start, `signals`, `closed`, `wins`, `hit_rate`,
+  `strategy_return` and `buy_and_hold_return` from the last close before start.
+
+`POST /strategy/strategies/preview` takes the creation body and creates nothing. It returns 200
+with `asset_class`, `state`, `reason`, `warmup` (without `source`), `data_kind`,
+`data_freshness`, `bars` and `historical_simulation` on all of them, or the same 400, 409 and 503
+as creation. A preview accepts provider bars one bar behind, so changing parameters reads the
+stored bars.
 
 ## Server-sent events
 

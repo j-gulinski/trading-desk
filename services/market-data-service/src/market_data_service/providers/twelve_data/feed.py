@@ -12,7 +12,6 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from datetime import time as day_time
 from functools import partial
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from desk_domain.providers import TWELVE_DATA
 from desk_runtime.functions import utcnow
@@ -30,6 +29,8 @@ from market_data_service.providers.base import ProviderDataError
 from market_data_service.providers.twelve_data.client import TwelveDataClient
 from market_data_service.providers.twelve_data.normalizer import (
     BAR_LENGTH,
+    exchange_zone,
+    normalize_bars,
     normalize_closed_bars,
     normalize_search_results,
 )
@@ -40,6 +41,8 @@ log = get_logger(settings.runtime.service_name)
 # one time_series request returns at most this many bars and costs one credit per symbol
 # whatever its size
 TIME_SERIES_MAX_BARS = 5000
+# bar_interval_seconds -> time_series interval
+BAR_INTERVALS = {60: "1min", 300: "5min", 900: "15min", 3600: "1h", 86400: "1day"}
 # bars read for a symbol without an accepted minute (first poll after start or after it is served)
 FIRST_READ_BARS = 60
 # market_state names of pairs; an equity uses the exchange named in its time_series meta
@@ -108,15 +111,14 @@ def _seconds(clock):
     return hours * 3600 + minutes * 60 + seconds
 
 
-def _zone(name):
-    try:
-        return ZoneInfo(name) if name else timezone.utc
-    except (ZoneInfoNotFoundError, ValueError):
-        return timezone.utc
-
-
 class TwelveDataFeed(SymbolQuoteFeed):
-    """Minute closes for equities, FX and commodities in batches paced to the daily credit budget."""
+    """Minute closes for equities, FX and commodities in batches paced to the daily credit budget.
+
+    Its quotes are closes of finished minutes, not ticks; strategies read its bars instead.
+    """
+
+    ticks = False
+    bar_intervals = tuple(BAR_INTERVALS)
 
     def __init__(self, *args):
         super().__init__(*args)
@@ -148,7 +150,7 @@ class TwelveDataFeed(SymbolQuoteFeed):
                 self._markets[entry.symbol] = (
                     PAIR_MARKETS.get(entry.asset_class) or str(meta.get("exchange") or "").upper()
                 )
-                self._zones[entry.symbol] = _zone(meta.get("exchange_timezone"))
+                self._zones[entry.symbol] = exchange_zone(meta.get("exchange_timezone"))
         self._refresh_market_state()
         return payloads
 
@@ -229,22 +231,29 @@ class TwelveDataFeed(SymbolQuoteFeed):
             for position, entry in enumerate(chunk, start=start):
                 self.schedule.defer(entry.symbol, interval + round(position * interval / len(due)))
 
-    def minute_bars(self, entry, count):
-        """The last `count` closed one-minute bars as quotes, oldest first; (bars, error, http_status)."""
+    def bars(self, entry, interval_seconds, count):
+        """The last `count` closed bars of the interval, oldest first; (bars, error, http_status)."""
         provider_symbol = self.client.provider_symbol(entry.symbol, entry.asset_class)
-        # one bar more than asked, because the newest one is usually still open
+        # one bar more than asked, because the newest one is usually still running
         outputsize = min(count + 1, TIME_SERIES_MAX_BARS)
 
         def fetch():
-            payload = self.client.time_series([provider_symbol], outputsize)
-            return normalize_closed_bars(
-                entry.symbol, entry.asset_class, entry.currency, payload, utcnow(),
+            payload = self.client.time_series(
+                [provider_symbol], outputsize, BAR_INTERVALS[interval_seconds],
+            )
+            return normalize_bars(
+                entry.symbol, entry.asset_class, entry.currency, interval_seconds, payload, utcnow(),
             )
 
-        bars, error, status = self.runtime.call(fetch, "minute_bars_unavailable", symbol=entry.symbol)
+        bars, error, status = self.runtime.call(
+            fetch, "bars_unavailable", symbol=entry.symbol, interval_seconds=interval_seconds,
+        )
         if bars is None:
             return None, error, status
         return bars[-count:], None, 200
+
+    def market_open(self, entry):
+        return self._market_open.get(self._markets.get(entry.symbol))
 
     def search(self, query):
         payload = self._request(

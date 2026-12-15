@@ -59,11 +59,11 @@ class TwelveDataClient(ProviderClient):
                 )
         super()._raise_for_status(error, body)
 
-    def time_series(self, provider_symbols, outputsize):
-        """One-minute bars of each symbol, newest first; several symbols answer keyed by symbol."""
+    def time_series(self, provider_symbols, outputsize, interval="1min"):
+        """Bars of each symbol, newest first; several symbols answer keyed by symbol."""
         payload = self.get("/time_series", {
             "symbol": ",".join(provider_symbols),
-            "interval": "1min",
+            "interval": interval,
             "outputsize": outputsize,
             "timezone": "UTC",
         })

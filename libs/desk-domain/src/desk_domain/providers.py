@@ -15,7 +15,6 @@ PROVIDERS = {
         "group": GROUP_QUOTE,
         "quotes": {"EQUITY": QuoteGrade.REALTIME},
         "serves_curves": False,
-        "minute_bars": False,
     },
     TWELVE_DATA: {
         "group": GROUP_QUOTE,
@@ -25,31 +24,26 @@ PROVIDERS = {
             "COMMODITY": QuoteGrade.REALTIME,
         },
         "serves_curves": False,
-        "minute_bars": True,
     },
     NBP: {
         "group": GROUP_OFFICIAL,
         "quotes": {"FX": QuoteGrade.REFERENCE, "COMMODITY": QuoteGrade.REFERENCE},
         "serves_curves": False,
-        "minute_bars": False,
     },
     ECB: {
         "group": GROUP_OFFICIAL,
         "quotes": {"FX": QuoteGrade.REFERENCE},
         "serves_curves": True,
-        "minute_bars": False,
     },
     FRED: {
         "group": GROUP_OFFICIAL,
         "quotes": {},
         "serves_curves": True,
-        "minute_bars": False,
     },
     EIOPA: {
         "group": GROUP_OFFICIAL,
         "quotes": {},
         "serves_curves": True,
-        "minute_bars": False,
     },
 }
 
@@ -72,9 +66,6 @@ def quote_grade(provider, asset_class):
 def supports_quotes(provider, asset_class):
     return quote_grade(provider, asset_class) is not None
 
-
-def supports_minute_bars(provider):
-    return PROVIDERS[provider]["minute_bars"]
 
 
 def capable_providers(asset_class, providers=QUOTE_PROVIDERS):

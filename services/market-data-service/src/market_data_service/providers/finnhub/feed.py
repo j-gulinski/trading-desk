@@ -71,6 +71,9 @@ class FinnhubFeed(SymbolQuoteFeed):
         self.runtime.set_market_status(is_open, session)
         log.info("market_status", provider=FINNHUB, is_open=is_open, session=session)
 
+    def market_open(self, entry):
+        return self.runtime.market_open()
+
     def cadence_seconds(self, entry):
         if self.runtime.market_open() is False:
             return settings.finnhub_closed_poll_seconds

@@ -10,6 +10,7 @@ const DISPLAY_ORDER = [
   'books-service',
   'blotter-service',
   'trade-action-service',
+  'strategy-service',
 ]
 
 function levelFor(info) {

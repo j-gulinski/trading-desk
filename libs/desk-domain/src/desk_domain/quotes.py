@@ -30,6 +30,22 @@ class NormalizedQuote:
     raw_payload: dict
 
 
+@dataclass(frozen=True)
+class NormalizedBar:
+    """A closed provider bar covering [start_time, end_time)."""
+
+    provider: str
+    symbol: str
+    interval_seconds: int
+    start_time: datetime
+    end_time: datetime
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    received_at: datetime
+
+
 WIRE_QUOTE_FIELDS = (
     "provider",
     "symbol",

@@ -1,6 +1,6 @@
 # Data model
 
-PostgreSQL holds twelve tables, defined in [`models.py`](../libs/desk-domain/src/desk_domain/models.py)
+PostgreSQL holds thirteen tables, defined in [`models.py`](../libs/desk-domain/src/desk_domain/models.py)
 and created by [migrations](#migrations). The diagram shows keys. See [other columns](#other-columns) for the remaining fields.
 
 ```mermaid
@@ -46,6 +46,12 @@ erDiagram
     market_data_snapshots {
         uuid snapshot_id PK
     }
+    market_data_bars {
+        text provider PK
+        text symbol PK
+        int interval_seconds PK
+        timestamptz start_time PK
+    }
     market_data_curves {
         uuid curve_id PK
         text provider UK
@@ -85,7 +91,8 @@ A request writes synchronously. The order worker runs after intake. Background w
 | `valuations` | Pricing | background (live rows); trade-stream thread (terminal row) | Blotter, Pricing (realized totals) |
 | `watchlist_items` | Market Data | request | Market Data, Trade Action, Pricing |
 | `market_data_spot_prices` | Market Data | background (`quote-writer`) | Market Data, Trade Action, Blotter (foreign exchange rates) |
-| `market_data_snapshots` | Market Data | background (`quote-writer`); request (history backfill) | Market Data, Trade Action |
+| `market_data_snapshots` | Market Data | background (`quote-writer`) | Market Data, Trade Action |
+| `market_data_bars` | Market Data | request (bar history) | Market Data |
 | `market_data_curves`, `market_data_curve_points` | Market Data | provider poll thread, before publication | Market Data, Trade Action, Pricing (`POST /price`) |
 | `provider_request_ledgers` | Market Data | background (`ledger-writer`) | Market Data at startup |
 | `audit_logs` | all six services | request or order worker; background audit writers; provider poll thread (`CURVE_SET_WRITTEN`, in the curve transaction) | Monitoring, Blotter |
@@ -113,6 +120,9 @@ A request writes synchronously. The order worker runs after intake. Background w
   The `quote-writer` keeps one pending write per pair, so an observation replaced before a flush
   gets no snapshot row. A daily sweep deletes snapshots older than `SNAPSHOT_RETENTION_DAYS` (default 90)
   that no trade or board row references. Indexed on `(provider, symbol, received_at)`.
+- `market_data_bars`: Closed provider bars, one row per provider, symbol, interval and bar start
+  on the provider's grid. A bar history request stores what it fetches; a bar fetched again
+  overwrites the stored values. Nothing deletes old bars.
 - `market_data_curves`, `market_data_curve_points`: One curve set per provider, curve and
   `as_of_date`; points go with their set (`ON DELETE CASCADE`). The ECB, FRED and EIOPA poll
   threads store a set before publishing it. Startup deletes sets whose curve left the catalogue.
@@ -136,6 +146,7 @@ A request writes synchronously. The order worker runs after intake. Background w
 | `watchlist_items` | `providers`, `created_at` |
 | `market_data_spot_prices` | `asset_class`, `currency`, `bid`, `ask`, `last`, `mid`, `price_basis`, `quote_grade`, `previous_close`, `provider_timestamp`, `received_at`, `stale_after_seconds`, `closed_stale_after_seconds`, `market_open`, `created_at` |
 | `market_data_snapshots` | `provider`, `symbol`, `asset_class`, `currency`, `bid`, `ask`, `last`, `mid`, `price_basis`, `quote_grade`, `provider_timestamp`, `received_at`, `created_at`, `raw_payload` |
+| `market_data_bars` | `end_time`, `open`, `high`, `low`, `close`, `received_at` |
 | `market_data_curves` | `curve_basis`, `currency`, `index_tenor`, `received_at`, `created_at`, `raw_payload` |
 | `market_data_curve_points` | `tenor_years`, `rate`, `source_series`, `source_as_of`, `created_at` |
 | `provider_request_ledgers` | `requests`, `credits`, `updated_at` |
@@ -145,6 +156,7 @@ A request writes synchronously. The order worker runs after intake. Background w
 ## Migrations
 
 `db/versions/0001_baseline.py` creates the schema; `db/versions/0002_trade_events.py` adds `trade_events`
-and names the unique constraint on `trades.client_request_id`. The `db-migrations` Compose service runs
+and names the unique constraint on `trades.client_request_id`; `db/versions/0003_market_data_bars.py`
+adds `market_data_bars`. The `db-migrations` Compose service runs
 `alembic upgrade head` before the services start; in an empty database this creates the schema.
 Revision 0002 does not backfill events for older trades. Use a fresh database for a reproducible demo.

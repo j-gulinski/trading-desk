@@ -20,7 +20,7 @@ x-service: &service
 services:
   postgres:
     image: postgres:18.6
-    # Six pools total 43 connections with overflow disabled. Leave capacity for
+    # Seven pools total 44 connections with overflow disabled. Leave capacity for
     # readiness probes, migrations and administration. SSE holds a thread per
     # subscriber but only uses a database connection while reading replay pages.
     command: ["postgres", "-c", "max_connections=64"]
@@ -160,6 +160,26 @@ services:
       pricing-service:
         condition: service_healthy
 
+  strategy-service:
+    <<: *service
+    build:
+      context: .
+      dockerfile: docker/service.Dockerfile
+      args:
+        SERVICE: strategy-service
+    environment:
+      <<: *service-env
+      SERVICE_PORT: "8009"
+      # Strategies live in memory; the shared runtime still checks the database for readiness.
+      DATABASE_POOL_SIZE: 1
+      STRATEGY_DEFAULT_BAR_INTERVAL_SECONDS: ${STRATEGY_DEFAULT_BAR_INTERVAL_SECONDS:-60}
+      STRATEGY_WARMUP_BARS: ${STRATEGY_WARMUP_BARS:-300}
+    depends_on:
+      db-migrations:
+        condition: service_completed_successfully
+      market-data-service:
+        condition: service_healthy
+
   # The only published port: serves the built app and routes /api/<service>/ to the services.
   gateway:
     build:
@@ -180,6 +200,7 @@ services:
       - books-service
       - blotter-service
       - trade-action-service
+      - strategy-service
     logging: *default-logging
 
 volumes:

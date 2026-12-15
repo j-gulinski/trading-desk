@@ -182,6 +182,28 @@ class MarketDataSnapshot(Base):
     raw_payload = Column(JSONB, nullable=False)
 
 
+class MarketDataBar(Base):
+    """A provider's closed OHLC bar; start and end follow the provider's own bar grid."""
+
+    __tablename__ = "market_data_bars"
+    __table_args__ = (
+        PrimaryKeyConstraint(
+            "provider", "symbol", "interval_seconds", "start_time", name="pk_market_data_bars",
+        ),
+    )
+
+    provider = Column(Text, nullable=False)
+    symbol = Column(Text, nullable=False)
+    interval_seconds = Column(Integer, nullable=False)
+    start_time = Column(DateTime(timezone=True), nullable=False)
+    end_time = Column(DateTime(timezone=True), nullable=False)
+    open = Column(Numeric, nullable=False)
+    high = Column(Numeric, nullable=False)
+    low = Column(Numeric, nullable=False)
+    close = Column(Numeric, nullable=False)
+    received_at = Column(DateTime(timezone=True), nullable=False)
+
+
 class MarketDataCurve(Base):
     __tablename__ = "market_data_curves"
     __table_args__ = (

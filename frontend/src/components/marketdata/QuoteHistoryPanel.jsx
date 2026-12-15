@@ -25,6 +25,7 @@ import {
   freshnessLabelOf,
 } from '../../config/marketData.js'
 import { toNum as toNumber, toTime } from '../../domain/values.js'
+import { pairIdOf } from '../../domain/strategies.js'
 
 function basisLabel(value) {
   return value ? value.replaceAll('_', ' ') : '—'
@@ -140,11 +141,21 @@ export default function QuoteHistoryPanel({ row, onClose }) {
       bodyClassName="quote-history-panel"
       onClose={onClose}
       headActions={
-        <StatusPill
-          level={freshnessPillLevelOf(state, instrument.grade)}
-          label={freshnessLabelOf(state, instrument.grade, instrument.providerTimestamp)}
-          title={freshnessHintOf(state, instrument.grade)}
-        />
+        <>
+          {instrument.watchlisted && !instrument.reference && (
+            <a
+              className="quote-history__strategy"
+              href={`#/strategies?create=${encodeURIComponent(pairIdOf(instrument.provider, instrument.symbol))}`}
+            >
+              New strategy
+            </a>
+          )}
+          <StatusPill
+            level={freshnessPillLevelOf(state, instrument.grade)}
+            label={freshnessLabelOf(state, instrument.grade, instrument.providerTimestamp)}
+            title={freshnessHintOf(state, instrument.grade)}
+          />
+        </>
       }
       notice={
         history.error ? (

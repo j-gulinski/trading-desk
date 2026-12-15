@@ -1,8 +1,16 @@
 [project]
 name = "strategy-service"
 version = "0.1.0"
-description = "Incremental indicators for trading strategies"
+description = "Strategy service: bar series, incremental indicators and strategy states"
 requires-python = ">=3.14"
+dependencies = [
+    "desk-domain",
+    "desk-runtime",
+    "bottle",
+]
+
+[project.scripts]
+strategy-service = "strategy_service.main:main"
 
 [build-system]
 requires = ["setuptools>=61"]
