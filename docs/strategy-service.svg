@@ -1,0 +1,188 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 714 588" width="856" height="705" role="img" aria-labelledby="title desc">
+  <title>Strategy Service in one process</title>
+  <desc>HTTP threads, the stream client and the history loader feed one inbox. The runner updates strategies, replaces the snapshot, publishes signals and queues database writes and LIVE orders.</desc>
+  <defs>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+      <path d="M0 0.8 L9.5 5 L0 9.2 z" fill="#1d2327" />
+    </marker>
+    <g class="badge" id="database">
+      <path d="M0 3v8c0 1.7 3.1 3 7 3s7-1.3 7-3V3" />
+      <ellipse cx="7" cy="3" rx="7" ry="3" />
+      <path class="ring" d="M0 7c0 1.7 3.1 3 7 3s7-1.3 7-3" />
+    </g>
+    <style>
+      text { font-family: Arial, sans-serif; font-size: 14px; fill: #1d2327; text-anchor: middle; }
+      .left { text-anchor: start; }
+      .right { text-anchor: end; }
+      .nt, .ftitle { font-weight: 700; }
+      .big { font-size: 17px; }
+      .ns, .elab, .fcap { fill: #505d64; }
+      .fcap { font-style: italic; }
+      .frame { fill: none; stroke: #9aa3a8; stroke-width: 1.2; stroke-dasharray: 5 5; }
+      .nbox, .slot, .badge { fill: white; stroke: #1d2327; stroke-width: 1.4; }
+      .badge { stroke-width: 1.2; }
+      .ring { fill: none; }
+      .outside .nbox { fill: #efede7; }
+      .runner .nbox { stroke-width: 2.4; }
+      .edge path { fill: none; stroke: #1d2327; stroke-width: 1.4; stroke-linejoin: round; marker-end: url(#arrow); }
+      .dashed path { stroke-dasharray: 5 4; }
+    </style>
+  </defs>
+  <rect width="100%" height="100%" rx="12" fill="white" />
+  <rect class="frame" x="34" y="74" width="630" height="428" rx="14" />
+  <text class="ftitle" x="349" y="96">Strategy Service · one process</text>
+  <text class="fcap left" x="74" y="106">Incoming</text>
+  <text class="fcap left" x="74" y="122">messages</text>
+  <text class="fcap right" x="620" y="106">Signal delivery,</text>
+  <text class="fcap right" x="620" y="122">writes and orders</text>
+  <g id="ui" class="outside">
+    <rect class="nbox" x="285" y="6" width="170" height="44" rx="8" />
+    <text class="nt" x="370" y="23.52">Browser</text>
+    <text class="ns" x="370" y="39.52">Trading Desk views</text>
+  </g>
+  <g id="md" class="outside">
+    <rect class="nbox" x="30" y="530" width="130" height="46" rx="8" />
+    <text class="nt" x="95" y="548.52">Market Data</text>
+    <text class="ns" x="95" y="564.52">quotes and bars</text>
+  </g>
+  <g id="ta" class="outside">
+    <rect class="nbox" x="500" y="530" width="104" height="44" rx="8" />
+    <text class="nt" x="552" y="555.52">Trade Action</text>
+  </g>
+  <g id="db" class="outside">
+    <rect class="nbox" x="608" y="530" width="98" height="44" rx="8" />
+    <text class="nt" x="657" y="555.52">PostgreSQL</text>
+  </g>
+  <g id="http" class="inside">
+    <rect class="nbox" x="48" y="140" width="120" height="44" rx="8" />
+    <text class="nt" x="108" y="157.52">HTTP threads</text>
+    <text class="ns" x="108" y="173.52">API</text>
+    <use href="#database" transform="translate(148 133)" />
+  </g>
+  <g id="stream" class="inside">
+    <rect class="nbox" x="48" y="250" width="120" height="44" rx="8" />
+    <text class="nt" x="108" y="275.52">Stream client</text>
+  </g>
+  <g id="loader" class="inside">
+    <rect class="nbox" x="48" y="372" width="120" height="44" rx="8" />
+    <text class="nt" x="108" y="397.52">History loader</text>
+    <use href="#database" transform="translate(148 365)" />
+  </g>
+  <g id="inbox" class="queue">
+    <rect class="slot" x="246" y="212" width="36" height="32" rx="3" />
+    <rect class="slot" x="246" y="244" width="36" height="32" rx="3" />
+    <rect class="slot" x="246" y="276" width="36" height="32" rx="3" />
+    <rect class="slot" x="246" y="308" width="36" height="32" rx="3" />
+    <rect class="slot" x="246" y="340" width="36" height="32" rx="3" />
+    <rect class="slot" x="246" y="372" width="36" height="32" rx="3" />
+    <rect class="slot" x="246" y="404" width="36" height="32" rx="3" />
+    <text class="nt" x="264" y="452">Inbox</text>
+    <text class="ns" x="264" y="467">runner queue</text>
+  </g>
+  <g id="runner" class="runner">
+    <rect class="nbox" x="346" y="250" width="118" height="150" rx="8" />
+    <text class="nt big" x="405" y="305.84">Runner</text>
+    <text class="ns" x="405" y="323.52">Only this</text>
+    <text class="ns" x="405" y="339.52">thread updates</text>
+    <text class="ns" x="405" y="355.52">strategies</text>
+  </g>
+  <g id="snap" class="inside">
+    <rect class="nbox" x="346" y="146" width="104" height="56" rx="8" />
+    <text class="nt" x="398" y="161.52">Snapshot</text>
+    <text class="ns" x="398" y="177.52">ready for</text>
+    <text class="ns" x="398" y="193.52">HTTP reads</text>
+  </g>
+  <g id="hub" class="inside">
+    <rect class="nbox" x="522" y="140" width="128" height="60" rx="8" />
+    <text class="nt" x="586" y="157.52">Publisher + hub</text>
+    <text class="ns" x="586" y="173.52">signals to</text>
+    <text class="ns" x="586" y="189.52">browsers</text>
+  </g>
+  <g id="writer" class="inside">
+    <rect class="nbox" x="522" y="250" width="128" height="60" rx="8" />
+    <text class="nt" x="586" y="267.52">Record queue</text>
+    <text class="nt" x="586" y="283.52">+ writer</text>
+    <text class="ns" x="586" y="299.52">batch writes</text>
+  </g>
+  <g id="orders" class="inside">
+    <rect class="nbox" x="522" y="356" width="128" height="44" rx="8" />
+    <text class="nt" x="586" y="373.52">Order worker</text>
+    <text class="ns" x="586" y="389.52">LIVE orders</text>
+    <use href="#database" transform="translate(630 349)" />
+  </g>
+  <g id="md-stream" class="edge">
+    <path d="M30 553 H20 V333 H140 V294" />
+    <text class="elab left" x="47" y="326">SSE</text>
+  </g>
+  <g id="stream-inbox" class="edge">
+    <path d="M168 272 L246 272" />
+    <text class="elab" x="207" y="251">quote</text>
+    <text class="elab" x="207" y="266">or bar</text>
+  </g>
+  <g id="http-inbox" class="edge">
+    <path d="M150 184 L150 236 L246 236" />
+    <text class="elab left" x="158" y="199">create,</text>
+    <text class="elab left" x="158" y="214">delete,</text>
+    <text class="elab left" x="158" y="229">pause</text>
+  </g>
+  <g id="loader-inbox" class="edge">
+    <path d="M168 394 L246 394" />
+    <text class="elab" x="207" y="373">history</text>
+    <text class="elab" x="207" y="388">result</text>
+  </g>
+  <g id="inbox-runner" class="edge">
+    <path d="M282 325 L346 325" />
+    <text class="elab" x="314" y="304">one at</text>
+    <text class="elab" x="314" y="319">a time</text>
+  </g>
+  <g id="runner-loader" class="edge dashed">
+    <path d="M405 400 L405 476 L156 476 L156 416" />
+    <text class="elab" x="282" y="492">request history</text>
+  </g>
+  <g id="md-loader" class="edge">
+    <path d="M62 530 L62 416" />
+    <text class="elab left" x="70" y="446">history</text>
+    <text class="elab left" x="70" y="461">over HTTP</text>
+  </g>
+  <g id="runner-hub" class="edge">
+    <path d="M456 250 L456 170 L522 170" />
+    <text class="elab" x="490" y="163">signal</text>
+  </g>
+  <g id="hub-ui" class="edge">
+    <path d="M630 140 L630 28 L455 28" />
+    <text class="elab" x="542" y="22">SSE</text>
+  </g>
+  <g id="runner-writer" class="edge">
+    <path d="M464 280 L522 280" />
+    <text class="elab" x="493" y="243">bar,</text>
+    <text class="elab" x="493" y="258">signal,</text>
+    <text class="elab" x="493" y="273">audit</text>
+  </g>
+  <g id="writer-db" class="edge">
+    <path d="M650 280 L656 280 L656 530" />
+    <text class="elab right" x="648" y="440">200 records</text>
+    <text class="elab right" x="648" y="455">or 0.2 s</text>
+  </g>
+  <g id="runner-orders" class="edge">
+    <path d="M464 378 L522 378" />
+    <text class="elab" x="493" y="357">open,</text>
+    <text class="elab" x="493" y="372">close</text>
+  </g>
+  <g id="orders-ta" class="edge">
+    <path d="M552 400 L552 530" />
+    <text class="elab right" x="544" y="440">order</text>
+    <text class="elab right" x="544" y="455">over HTTP</text>
+  </g>
+  <g id="runner-snap" class="edge">
+    <path d="M376 250 L376 202" />
+    <text class="elab left" x="384" y="231">replaces</text>
+  </g>
+  <g id="snap-http" class="edge">
+    <path d="M346 168 L168 168" />
+    <text class="elab" x="257" y="162">reads</text>
+  </g>
+  <g id="ui-http" class="edge">
+    <path d="M285 28 L62 28 L62 140" />
+    <text class="elab" x="174" y="22">HTTP requests</text>
+  </g>
+</svg>
