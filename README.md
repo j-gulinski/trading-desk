@@ -69,10 +69,21 @@ and makes audit events searchable.
 - **Risk** — the desk compares changes in USD P&L with SPY as a broad US equity proxy.
   Changing the display currency leaves that comparison unchanged.
 
-## Explore the project
+## Inside the desk
 
-- [Strategy Service](docs/strategy-service.md) — runner diagram, signal rules, orders and restart.
-- [Architecture](docs/architecture.md) — market inputs, execution, valuation and stream recovery.
-- [API](docs/api.md) · [Data model](docs/data-model.md) — HTTP, SSE, storage and migrations.
-- [Development](docs/development.md) — local tests, troubleshooting and where to make a change.
-- [WSGI and ASGI experiment](benchmark/README.md) · [Original report (PDF)](docs/report.pdf) — server benchmarks.
+| Guide | Follow one operation |
+| --- | --- |
+| [Market Data](docs/market-data-service.md) | From a provider poll to a streamed quote |
+| [Strategy](docs/strategy-service.md) | From a closed bar to a signal or simulated order |
+| [Trade Action](docs/trade-action-service.md) | From a queued request to a committed trade |
+| [Pricing](docs/pricing-service.md) | From a price change to the affected positions |
+| [Books](docs/books-service.md) | Create a book and see when it can be deactivated |
+| [Blotter](docs/blotter-service.md) | Combine live and realized P&L across currencies |
+| [Monitoring](docs/monitoring-service.md) | Trace slow signals, service health and audits |
+| [React frontend](docs/frontend.md) | Follow a ticket and see how each screen refreshes |
+| [Shared libraries](docs/shared-libraries.md) | Find the instrument rules, pricing models and runtime helpers |
+
+## Developer reference
+
+- [Architecture](docs/architecture.md) · [API and streams](docs/api.md) · [Data model](docs/data-model.md)
+- [Development and checks](docs/development.md) · [Server benchmarks](benchmark/README.md) · [Original report (PDF)](docs/report.pdf)

@@ -1,29 +1,27 @@
 # Development
 
-Start with the [service map](../README.md#read-the-system). Read the [three sequences](architecture.md)
-when you need to trace a request. The [API](api.md) describes the wire format and the
-[database guide](data-model.md#writers-and-readers) identifies who can change each table.
+Start with the [system map](../README.md#read-the-system). For one local check of the
+full trade lifecycle, use a bond. Public curves work without provider keys.
 
 ## First run
 
-Follow [Run locally](../README.md#run-locally). Compose runs Alembic before starting the services.
-`tools/check_stack.py` reads readiness, metrics, four streams and response shapes, and posts a
-Strategy replay, which creates nothing. An empty
-database can pass with zero positions. **System Overview** shows seven services plus PostgreSQL.
+Follow [Run locally](../README.md#run-locally). Compose applies migrations first.
+`tools/check_stack.py` checks seven services, four streams and a read-only strategy replay.
+An empty desk can pass with zero positions.
 
-1. In **Market Data**, find a published discount curve. Try USD risk-free from EIOPA. The
-   first download needs internet access. With no curve yet, use the offline checks below.
-2. In **Books**, choose **+ Create book**, give it a name and select **Bond**. In **New trade**,
-   select that book. Try USD, 10,000 face, 4.25% coupon, 5 years and 2 payments per year.
-   Use the curve's currency if different. The ticket shows the price per 100 face and the
-   full amount. Their ratio is 100 here, subject to display rounding. As an independent
-   check, **Use par** should bring the quote to 100. It applies the full curve rate even
-   though the button rounds it. Set the coupon back to 4.25% for the following steps.
-3. Choose **Buy bond**. In **Trade Actions**, look for the executed order. In **Trades & PnL**,
-   open the trade ID and compare the curve date, valuation history and audit. The valuation
-   can arrive just after the order result.
-4. Close the simulated position. Its final result stays in **Trades & PnL** and the active
-   valuation disappears. With an unchanged curve the realized P&L should be zero.
+1. **Market Data** — find a discount curve, for example EIOPA USD. The first download
+   needs internet access. With no curve yet, use the [offline checks](#local-development).
+2. **Books** — create a book with the Bond asset class.
+3. **New trade** — select the book and the curve’s currency. Try 10,000 face, 4.25%
+   coupon, 5 years and two payments per year. The full value should be 100 times
+   the quote per 100 face, allowing for rounding.
+4. **Use par** — expect a quote of 100. Restore the 4.25% coupon and choose **Buy bond**.
+5. **Trade Actions** — check execution. Open the ID in **Trades & PnL** to compare
+   the curve date, valuation history and audit.
+6. **Close** — the active valuation disappears and the final record remains.
+   With an unchanged curve, realized P&L should be zero.
+
+### Separate demo database
 
 For a separate database, start from a configured `.env` and use an unused project name and port.
 Run the last command when you finish. It keeps the database volume.
@@ -50,34 +48,31 @@ python3.14 -m venv .venv
 (cd frontend && npm ci && npm run check)
 ```
 
-Use `.venv/bin/python -m pytest -q tests/test_desk.py` for order, valuation and risk regressions.
-[Indicator tests](../tests/strategy) check warm-up and every value. On the 300,000-bar series,
-standard deviation and Bollinger bands use a fresh two-pass window as the reference. The
-rolling pandas calculation can drift after extreme changes in price scale.
-`npm run check` runs the build, oxlint and knip. For hot reload, run `npm run dev` in `frontend`.
-Set `API_GATEWAY_URL` to your gateway if different from `http://localhost:3000`.
+### Focused checks
 
-After backend edits run `docker compose up -d --build --wait` again, with the same project and
-port. Rebuild consumers of a changed library together. Rerun the smoke check and exercise the
-affected flow in the browser. A host-side editable install does not update a running image.
+- **Orders, valuations and risk** — `.venv/bin/python -m pytest -q tests/test_desk.py`.
+- **Strategy** — `.venv/bin/python -m pytest -q tests/strategy` covers indicators, runner,
+  replay and order handling. Long series use independent reference calculations.
+- **Frontend** — `npm run check` builds the app and runs oxlint and knip. For hot reload,
+  run `npm run dev` in `frontend`. Set `API_GATEWAY_URL` if the gateway differs from `http://localhost:3000`.
+- **Running services** — rebuild after backend edits with `docker compose up -d --build --wait`.
+  Keep the same project and port. Rebuild consumers of changed libraries together.
+  Run `python3 tools/check_stack.py` and exercise the affected screen.
 
 ## Where to make a change
 
-Each running service starts at `main.py`. Its `api.py` handles HTTP. Follow a call into
-the service operation, then the repository. Shared code lives in three packages.
-[desk-domain](../libs/desk-domain/src/desk_domain) holds contracts, business rules and ORM
-mappings. [desk-pricing](../libs/desk-pricing/src/desk_pricing) takes explicit numerical inputs.
-[desk-runtime](../libs/desk-runtime/src/desk_runtime) handles settings, sessions, streams and
-the process lifecycle.
+Each service starts at `main.py`. Follow a request through its HTTP handler, operation
+and repository. The [shared libraries](shared-libraries.md) cover contracts, numerical
+models and infrastructure.
 
-| Change | Start here | Check |
-|---|---|---|
-| Product or formula | [Instrument catalogue](../libs/desk-domain/src/desk_domain/instruments.py) for contract terms and units, [desk-pricing](../libs/desk-pricing/src/desk_pricing) for pure math | Pass explicit market inputs. Compare the preview, live mark and final amount, including the multiplier. |
-| Quote source | [Feed registration](../services/market-data-service/src/market_data_service/feeds.py) and [SymbolQuoteFeed](../services/market-data-service/src/market_data_service/symbol_quote_feed.py) | Compare provider time with receipt time. Check a duplicate, a missing quote and the freshness deadline. |
-| Execution rule | [Validation](../services/trade-action-service/src/trade_action_service/trade_validation.py), [handlers](../services/trade-action-service/src/trade_action_service/trade_handlers.py) and the [worker](../services/trade-action-service/src/trade_action_service/worker.py) that owns the transaction | Submit an invalid intent and repeat a valid key. A committed result must survive restart without a second trade. |
-| Portfolio total | [Pricing state](../services/pricing-service/src/pricing_service/state.py) and [Blotter](../services/blotter-service/src/blotter_service/service.py) | Move an active trade and compare book counts. Keep currencies separate until a fixing is available. |
-| View or event | [React views](../frontend/src/views) and [hooks](../frontend/src/hooks) | Compare snapshot and reconnect at desktop and phone widths. Keep financial rules in Python. |
-| Indicator | [Incremental calculations](../services/strategy-service/src/strategy_service/indicators) | Feed closes in order. `None` marks warm-up. Donchian uses the previous window. There is no running strategy consumer. |
+| Change | Start with | Check |
+| --- | --- | --- |
+| Product or formula | [Shared libraries](shared-libraries.md#where-a-change-belongs) | Compare preview, live mark and final amount in the displayed units. |
+| Quote source | [Market Data](market-data-service.md) | Compare provider and receipt times. Try duplicate and stale prices. |
+| Execution rule | [Trade Action](trade-action-service.md) | Repeat a request ID after restart. Check that only one trade exists. |
+| Portfolio total | [Pricing](pricing-service.md) and [Blotter](blotter-service.md) | Move an active trade. Compare both books and missing FX handling. |
+| View or event | [React](frontend.md) and [API](api.md) | Check snapshot and reconnect on desktop and narrow screens. |
+| Indicator | [Strategy](strategy-service.md) | Feed closes in order. Compare warm-up, first signal and replay. |
 
 Keep shared settings in [runtime config](../libs/desk-runtime/src/desk_runtime/config.py) and
 service defaults in its `config.py`. Declare dependencies in each package's `pyproject.toml`

@@ -1,20 +1,36 @@
 # Data model
 
-PostgreSQL holds sixteen tables, defined in [`models.py`](../libs/desk-domain/src/desk_domain/models.py)
-and created by [migrations](#migrations). The diagram shows keys. See [other columns](#other-columns) for the remaining fields.
+PostgreSQL holds 16 tables. The [ORM](../libs/desk-domain/src/desk_domain/models.py)
+defines the columns. [Migrations](#migrations) create the schema.
+
+## Writers and readers
+
+| Owner | Writes | Who needs the result |
+| --- | --- | --- |
+| Books | Book metadata and rename events | Trade Action checks eligibility. Pricing updates names. |
+| Market Data | Watchlist instruments, quotes, bars, curves and provider usage | Trade Action checks prices. Pricing reads curves. Blotter converts currencies. Strategy requests history over HTTP. |
+| Trade Action | Model instruments, trades and order outcomes | Pricing follows trade events. Blotter reads the ledger. Books and Market Data check for active trades. |
+| Pricing | Valuations and the trade’s finalization flag | Blotter reads history and realized P&L. Pricing reloads realized totals. |
+| Strategy | Configuration, bars, signals and opening request IDs | Strategy rebuilds state and its order worker checks positions. |
+| All services | Business audits | Monitoring and Blotter show the audit trail. |
+
+## Keys and relationships
+
+[Ledger](#trade-ledger) · [Market history](#market-history) · [Curves](#curves-and-usage) · [Strategy](#strategy-state) · [Other columns](#other-columns)
+
+Repeated `UK` labels on a table form one composite key. For example, a quote is
+unique by provider **and** symbol. Independent tables such as `strategy_bars` use
+business keys without a foreign key to each consumer.
+
+### Trade ledger
 
 ```mermaid
 erDiagram
     books ||--o{ trades : "book_id"
     instruments ||--o{ trades : "instrument_id"
     instruments |o--o{ instruments : "underlying_instrument_id"
-    instruments ||--o| watchlist_items : "instrument_id"
     trades ||--o{ valuations : "trade_id"
     market_data_snapshots |o--o{ trades : "entry_snapshot_id, close_snapshot_id"
-    market_data_snapshots |o--o{ market_data_spot_prices : "latest_snapshot_id"
-    market_data_curves ||--o{ market_data_curve_points : "curve_id"
-    books |o--o{ strategies : "book_id"
-    strategies ||--o{ strategy_signals : "strategy_id"
     books {
         uuid book_id PK
         text name UK
@@ -36,6 +52,30 @@ erDiagram
         uuid valuation_id PK
         uuid trade_id FK
     }
+    trade_events {
+        bigint event_id PK
+    }
+    audit_logs {
+        uuid audit_id PK
+    }
+```
+
+- **`books`** — deactivation preserves history. A rename and its `book_updated` event commit together.
+- **`instruments`** — a unique symbol identifies a contract. An option references its underlying.
+- **`trades`** — a unique `client_request_id` allows at most one opening per key. A close updates the same row.
+- **`trade_events`** — an identity column orders [committed outcomes](architecture.md#commands-and-committed-outcomes).
+  An index on non-null request IDs supports order status, including rejections.
+- **`valuations`** — store at most one live sample per trade per `VALUATION_WRITE_INTERVAL_SECONDS`
+  (default 60) while it remains active in the same book. The final row and `valuation_finalized` commit together.
+- **`audit_logs`** — search by entity or correlation ID. Order decisions include an audit in the same transaction.
+  Background audits can lag the event they describe.
+
+### Market history
+
+```mermaid
+erDiagram
+    instruments ||--o| watchlist_items : "instrument_id"
+    market_data_snapshots |o--o{ market_data_spot_prices : "latest_snapshot_id"
     watchlist_items {
         uuid instrument_id PK, FK
     }
@@ -54,6 +94,20 @@ erDiagram
         int interval_seconds PK
         timestamptz start_time PK
     }
+```
+
+- **`watchlist_items`** — each instrument lists its providers. An active trade protects its source from removal.
+- **`market_data_spot_prices`** — one latest quote per pair. The writer targets 250 ms batches.
+- **`market_data_snapshots`** — a pending quote can be replaced before flush. The daily sweep
+  removes unreferenced snapshots older than `SNAPSHOT_RETENTION_DAYS` (default 90).
+- **`market_data_bars`** — Twelve Data polls and history requests store closed provider bars.
+  Fetching the same bar again can update its values.
+
+### Curves and usage
+
+```mermaid
+erDiagram
+    market_data_curves ||--o{ market_data_curve_points : "curve_id"
     market_data_curves {
         uuid curve_id PK
         text provider UK
@@ -69,12 +123,18 @@ erDiagram
         text provider PK
         date usage_date PK
     }
-    audit_logs {
-        uuid audit_id PK
-    }
-    trade_events {
-        bigint event_id PK
-    }
+```
+
+- **`market_data_curves`** and **`market_data_curve_points`** — store the dated curve and
+  its points before publication. Deleting a curve cascades to its points.
+- **`provider_request_ledgers`** — periodically save requests and credits per provider and UTC day.
+
+### Strategy state
+
+```mermaid
+erDiagram
+    books |o--o{ strategies : "book_id"
+    strategies ||--o{ strategy_signals : "strategy_id"
     strategies {
         uuid strategy_id PK
         uuid book_id FK
@@ -93,87 +153,16 @@ erDiagram
     }
 ```
 
-Unique keys over several columns: `(provider, symbol)` on the quote board,
-`(provider, curve_name, as_of_date)` on curves, `(curve_id, tenor_label)` on curve points and
-`(market_data_provider, symbol, interval_seconds, bar_time)` on strategy bars.
-A foreign key without an `ondelete` rule has PostgreSQL's default, `NO ACTION`.
+- **`strategies`** — save configuration and audit before starting the runner. Pause keeps
+  the row. Delete marks it `DELETED`. The writer sets `anchor_bar_time` once to mark where replay begins.
+- **`strategy_bars`** — strategies on the same provider, symbol and interval share closed bars.
+  A duplicate leaves the stored bar intact. Removing the last strategy deletes the series’ bars.
+- **`strategy_signals`** — a UUIDv5 from strategy ID and bar start deduplicates state changes.
+  The request ID links a signal to an order handed to the worker. Stale warnings are live only.
 
-## Writers and readers
-
-A request writes synchronously. Trade Action's order worker runs after intake. Background writers may lag publication.
-
-| Table | Written by | Write path | Read by |
-|---|---|---|---|
-| `books` | Books | request | Books, Blotter, Trade Action, Pricing |
-| `instruments` | Market Data (watchlist), Trade Action (model contracts) | request; order worker | Market Data, Trade Action, Pricing, Blotter |
-| `trades` | Trade Action; Pricing sets `valuation_finalized` | order worker; Pricing's trade-stream thread | Blotter, Pricing, Books, Market Data, Trade Action |
-| `valuations` | Pricing | background (live rows); trade-stream thread (terminal row) | Blotter, Pricing (realized totals) |
-| `watchlist_items` | Market Data | request | Market Data, Trade Action, Pricing |
-| `market_data_spot_prices` | Market Data | background (`quote-writer`) | Market Data, Trade Action, Blotter (foreign exchange rates) |
-| `market_data_snapshots` | Market Data | background (`quote-writer`) | Market Data, Trade Action |
-| `market_data_bars` | Market Data | request (bar history) | Market Data |
-| `market_data_curves`, `market_data_curve_points` | Market Data | provider poll thread, before publication | Market Data, Trade Action, Pricing (`POST /price`) |
-| `provider_request_ledgers` | Market Data | background (`ledger-writer`) | Market Data at startup |
-| `audit_logs` | all seven services | request or order worker; background audit writers (Strategy: `strategy-writer`); provider poll thread (`CURVE_SET_WRITTEN`, in the curve transaction) | Monitoring, Blotter |
-| `trade_events` | Trade Action, Books | order worker; request (book rename) | Trade Action, Pricing |
-| `strategies` | Strategy; the writer sets `anchor_bar_time`; Strategy's order worker sets `open_order_id` | request; background (`strategy-writer`); Strategy's `order-worker` thread | Strategy at startup; Strategy's order worker |
-| `strategy_signals`, `strategy_bars` | Strategy | background (`strategy-writer`); request deletes a series' bars | Strategy |
-
-## Tables
-
-- `books`: Trading books with a unique `name`. `DELETE /books/<book_id>` sets `is_active` to
-  false and is refused while the book has active trades. A rename appends `book_updated` to
-  `trade_events` in the same transaction.
-- `instruments`: A tradeable symbol (unique) with contract `terms`; an option points at its underlying
-  (`ON DELETE RESTRICT`). Trade Action inserts model contracts (bonds, swaps, options) in the order
-  transaction. No code sets `retired_at`; checks refuse a retired row. Indexed on `asset_class`, `underlying_instrument_id`.
-- `trades`: Inserted by the order worker with its audit entry and outcome event. The unique
-  `client_request_id` (`uq_trades_client_request_id`) opens at most one trade per key; `instrument_id`
-  is `ON DELETE RESTRICT`. A close updates the row. Indexed on `status`, `book_id`, `instrument_id`.
-- `valuations`: Value and profit and loss (P&L) at `valuation_time`. The `valuation-writer` stores at most one live row
-  per trade per `VALUATION_WRITE_INTERVAL_SECONDS` (default 60), only while the trade is active in the
-  book it was valued in; the terminal row follows `trade_closed`. Indexed on `(trade_id, valuation_time)`.
-- `watchlist_items`: Which quote providers serve an instrument (`ON DELETE RESTRICT`). Removal deletes
-  this row only and is refused while an active trade depends on that source.
-- `market_data_spot_prices`: The quote board: the last accepted quote per provider and symbol. The
-  `quote-writer` writes it in batches targeting a 250 ms interval and deletes rows of pairs no longer served.
-- `market_data_snapshots`: Observations per pair, inserted before the board row points at it.
-  The `quote-writer` keeps one pending write per pair, so an observation replaced before a flush
-  gets no snapshot row. A daily sweep deletes snapshots older than `SNAPSHOT_RETENTION_DAYS` (default 90)
-  that no trade or board row references. Indexed on `(provider, symbol, received_at)`.
-- `market_data_bars`: Closed provider bars, one row per provider, symbol, interval and bar start
-  on the provider's grid. A bar history request stores what it fetches; a bar fetched again
-  overwrites the stored values. Nothing deletes old bars.
-- `market_data_curves`, `market_data_curve_points`: One curve set per provider, curve and
-  `as_of_date`; points go with their set (`ON DELETE CASCADE`). The ECB, FRED and EIOPA poll
-  threads store a set before publishing it. Startup deletes sets whose curve left the catalogue.
-- `provider_request_ledgers`: Requests and credits per provider and UTC day. Market Data counts
-  in memory, seeds the counts from here at startup and periodically writes absolute totals.
-- `audit_logs`: Trade Action, Books, the Market Data watchlist and curve writes and Strategy's
-  create and delete add entries in their own transaction; provider status, Pricing, Blotter,
-  Monitoring and the rest of Strategy's entries go through audit writers. Indexed on `entity_id`, and on `created_at` for `WARNING`, `ERROR` and `CRITICAL`.
-- `trade_events`: Committed trade facts. `event_id` is `GENERATED ALWAYS AS IDENTITY`; writers hold an
-  advisory lock from insert to commit, so ids become visible in commit order ([ordering](architecture.md#2-commands-and-committed-outcomes)).
-  A partial index on `client_request_id` serves the order status read.
-- `strategies`: One row per strategy, inserted with its `STRATEGY_CREATED` audit before the
-  strategy runs. `data_kind` is `BARS` or `QUOTES`. `execution_mode` is `PAPER` or `LIVE`; a
-  `LIVE` strategy has the `book_id` and `quantity` it trades, a `PAPER` one has neither. These
-  three never change. `open_order_id` is the `client_request_id` of the order that opened the
-  strategy's trade. Strategy's order worker sets it before it sends the open. It clears it when
-  Trade Action refuses the open (400), when Trade Action accepts a close, and when a close finds
-  the open order `REJECTED` or unknown to Trade Action. `status` is `ACTIVE`, `PAUSED` or `DELETED`; a delete keeps the row. `params` change with
-  a `STRATEGY_UPDATED` audit in the same transaction; pause and resume write `STRATEGY_PAUSED`
-  and `STRATEGY_RESUMED`.
-  `anchor_bar_time` is the anchor, the first bar the strategy counted from. A restart replays the
-  series' stored bars from there. The writer sets it once, only while it is empty. A partial
-  index on provider, symbol and interval covers rows that are not deleted.
-- `strategy_signals`: Each published `signal_update`. `signal_id` is a UUIDv5 of the strategy and
-  the bar start, so writing a signal again changes nothing. `trade_client_request_id` is the
-  `signal_id` when the signal handed an order to Strategy's order worker, else empty. Indexed on
-  `(strategy_id, bar_time)` and `(symbol, bar_time)`.
-- `strategy_bars`: Every closed bar that entered a strategy series, from history or the stream.
-  A bar already stored is left as it is. Deleting the last strategy of a series deletes the
-  series' bars in the same transaction.
+The order worker stores `strategies.open_order_id` **before** sending an open request.
+It identifies the intent. Check Trade Action for execution. The worker clears the key
+on an accepted close, a refused open or a close lookup that finds a rejected or missing open.
 
 ## Other columns
 
@@ -198,10 +187,12 @@ A request writes synchronously. Trade Action's order worker runs after intake. B
 
 ## Migrations
 
-`db/versions/0001_baseline.py` creates the schema; `db/versions/0002_trade_events.py` adds `trade_events`
-and names the unique constraint on `trades.client_request_id`; `db/versions/0003_market_data_bars.py`
-adds `market_data_bars`; `db/versions/0004_strategies.py` adds `strategies`, `strategy_signals`
-and `strategy_bars`; `db/versions/0005_strategy_open_order.py` adds `strategies.open_order_id`.
-The `db-migrations` Compose service runs `alembic upgrade head` before the services start; in
-an empty database this creates the schema.
-Revision 0002 does not backfill events for older trades. Use a fresh database for a reproducible demo.
+Compose runs `alembic upgrade head` through `db-migrations` before services start.
+
+| Revision | Schema change |
+| --- | --- |
+| [0001](../db/versions/0001_baseline.py) | Base ledger, market data, valuations and audits |
+| [0002](../db/versions/0002_trade_events.py) | Trade events and a named unique constraint on opening request IDs. Existing trades receive no historical events. |
+| [0003](../db/versions/0003_market_data_bars.py) | Provider bars |
+| [0004](../db/versions/0004_strategies.py) | Strategies, signals and shared bars |
+| [0005](../db/versions/0005_strategy_open_order.py) | Opening order reference on strategies |

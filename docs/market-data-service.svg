@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="396" viewBox="0 0 800 396" role="img" aria-labelledby="title desc">
+  <title id="title">Market Data · one poll, several consumers</title>
+  <desc id="desc">The scheduler checks provider budgets. Adapters normalize the responses. Quote publication and storage follow separate paths.</desc>
+  <defs>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+      <path d="M0 1 L9.5 5 L0 9 Z" fill="#1d2327"/>
+    </marker>
+    <style>
+      text { font-family: Arial, sans-serif; font-size: 15px; fill: #1d2327; text-anchor: middle; }
+      .name { font-weight: 700; font-size: 16px; }
+      .note, .label { font-size: 14px; fill: #505d64; }
+      .box rect { stroke: #1d2327; stroke-width: 1.4; fill: white; }
+      .external rect { fill: #efede7; }
+      .core rect { stroke-width: 2.4; }
+      .flow { fill: none; stroke: #1d2327; stroke-linejoin: round; stroke-width: 1.4; marker-end: url(#arrow); }
+      .label { stroke: white; stroke-width: 4; paint-order: stroke; stroke-linejoin: round; }
+      .frame { fill: none; stroke: #9aa3a8; stroke-width: 1.2; stroke-dasharray: 5 5; }
+    </style>
+  </defs>
+  <rect width="800" height="396" rx="12" fill="white"/>
+  <rect class="frame" x="284" y="10" width="510" height="376" rx="14"/>
+  <text class="name" x="539.0" y="34">Market Data</text>
+  <g class="box external">
+    <rect x="13" y="54" width="194" height="60" rx="8"/>
+  <text class="name" x="110" y="81">Provider APIs</text>
+  <text class="note" x="110" y="101">quotes, bars, curves</text>
+  </g>
+  <g class="box">
+    <rect x="303" y="54" width="194" height="60" rx="8"/>
+  <text class="name" x="400" y="81">Feed scheduler</text>
+  <text class="note" x="400" y="101">budget and cooldown</text>
+  </g>
+  <g class="box">
+    <rect x="593" y="54" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="81">Adapter</text>
+  <text class="note" x="690" y="101">normalize and timestamp</text>
+  </g>
+  <g class="box core">
+    <rect x="593" y="197" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="224">Quote board</text>
+  <text class="note" x="690" y="244">provider + symbol</text>
+  </g>
+  <g class="box">
+    <rect x="303" y="197" width="194" height="60" rx="8"/>
+  <text class="name" x="400" y="224">Event hub</text>
+  <text class="note" x="400" y="244">one frame per update</text>
+  </g>
+  <g class="box external">
+    <rect x="13" y="197" width="194" height="60" rx="8"/>
+  <text class="name" x="110" y="224">Subscribers</text>
+  <text class="note" x="110" y="244">Pricing, Strategy, UI</text>
+  </g>
+  <g class="box">
+    <rect x="593" y="321" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="348">Background writer</text>
+  <text class="note" x="690" y="368">batch quote updates</text>
+  </g>
+  <g class="box external">
+    <rect x="13" y="321" width="194" height="60" rx="8"/>
+  <text class="name" x="110" y="348">PostgreSQL</text>
+  <text class="note" x="110" y="368">latest quotes and history</text>
+  </g>
+  <path class="flow" d="M303 84 H207"/>
+  <text class="label" x="255" y="74">poll</text>
+  <path class="flow" d="M110 114 V146 H640 V114"/>
+  <text class="label" x="398" y="138">provider response</text>
+  <path class="flow" d="M690 114 V197"/>
+  <text class="label" x="735" y="180">quotes</text>
+  <path class="flow" d="M593 227 H497"/>
+  <text class="label" x="545" y="217">publish</text>
+  <path class="flow" d="M303 227 H207"/>
+  <text class="label" x="255" y="217">SSE</text>
+  <path class="flow" d="M690 257 V321"/>
+  <text class="label" x="734" y="294">queue</text>
+  <path class="flow" d="M593 351 H207"/>
+  <text class="label" x="400" y="340">store</text>
+</svg>

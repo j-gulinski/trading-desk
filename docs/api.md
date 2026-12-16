@@ -1,16 +1,18 @@
 # Gateway contracts
 
-Paths below start at `http://127.0.0.1:3000/api`. Use JSON bodies, UUIDs for entity IDs,
-timestamps with a UTC offset and decimal strings for prices and amounts. Errors carry `error`.
-Every service has `/health/live`, `/health/ready` (also `/health`) and `/metrics`. Every
-`/metrics` body has `service`, `uptime_seconds`, `requests` and `latency_ms` (HTTP latency over
-the last five minutes); a service can add sections of its own, as Strategy adds `signals`.
+[Trade Action](#submit-and-reconcile-an-order) · [Market Data](#market-data) · [Pricing](#pricing) · [Books](#books) · [Blotter](#blotter) · [Monitoring](#monitoring) · [Strategy](#strategies) · [SSE](#server-sent-events)
+
+- **Base URL** — `http://127.0.0.1:3000/api`. Add the service prefix to common health and metrics paths.
+- **Format** — JSON, UUIDs for entity IDs, timestamps with a UTC offset and decimal strings for prices and amounts. Errors carry `error`.
+- **Health** — each service exposes `/health/live`, `/health/ready` and `/health` (readiness).
+- **Metrics** — `/metrics` includes `service`, `uptime_seconds`, `requests` and `latency_ms` for the last five minutes.
 
 ## Submit and reconcile an order
 
 Use `GET /trade-action/instruments/term-schemas` to build a ticket. It lists available instruments,
 contract fields and curves. Preview with `POST /pricing/price` using a symbol or model terms,
-provider, side and quantity. A revision mismatch returns 409. Refresh the preview before submitting.
+provider, side and quantity. Pass `expected_market_revisions` to check the inputs.
+A mismatch returns 409. Refresh the preview before submitting.
 
 Use `price` for `client_seen_price`. Display `quoted_price` for the instrument convention
 (e.g. per 100 face for a bond) and `position_value` for the whole amount. For equity
@@ -56,28 +58,53 @@ stale price. The price tolerance still applies and missing inputs block executio
   Changing the payload under an existing key cannot replace a committed outcome.
 - `GET /trade-action/queue/status` reports depth, capacity, in-flight work, age and counters.
 
-## Read and manage the desk
+## Market Data
 
-| Prefix | Operations |
-|---|---|
-| `/market-data` | GET `/providers`, `/capabilities`, `/symbols/search?q=…`, `/snapshot`, `/curves`, `/curves/<provider>`, `/curves/<provider>/<name>/<date>` |
-| `/market-data` | GET or POST `/watchlist`, DELETE `/watchlist/<symbol>?provider=…`, POST `/refresh?symbol=EURUSD&provider=TWELVE_DATA`. Refresh requires a symbol. |
-| `/pricing` | GET `/valuations` and `/valuations/<trade_id>` for current active valuations only. A retired ID returns 404. GET `/book-risk` and `/curves/<name>/at?maturity_years=5`. Curve previews use ticket limits (up to 50 years, optional `payments_per_year` from 1 to 12 or `index_tenor` of 3M or 6M). |
-| `/books` | GET or POST `/books`, GET, PUT or DELETE `/books/<book_id>`. Supply `name` and `expected_asset_class` on creation. Deactivation requires an empty active book. |
-| `/blotter` | GET `/books/summary?currency=PLN` for converted P&L, `/trades` for a page or `/trades/overview` for a page plus global book counts. |
-| `/blotter` | GET `/trades/<trade_id>` with its latest valuation, `/trades/<trade_id>/valuations` and `/trades/<trade_id>/audit-logs` for up to 100 recent records each. |
-| `/monitoring` | GET `/status`, `/audits?correlation_id=…`, `/logs?service=…` |
-| `/strategy` | GET `/catalog`, `/intervals`, GET or POST `/strategies`, POST `/strategies/preview`, GET, PUT or DELETE `/strategies/<id>`, GET `/strategies/<id>/state` and `/strategies/<id>/bars?limit=…` (1–300, default 300), GET `/signals?strategy_id=…&symbol=…&limit=…` (1–1000, default 100) and `/signals/latest`, POST `/replay` and `/strategies/<id>/replay`. |
+- **Discover** — `GET /market-data/providers` and `GET /market-data/symbols/search?q=…`.
+- **Watch** — GET or POST `/market-data/watchlist`. Remove a source with `DELETE /market-data/watchlist/<symbol>?provider=…`.
+- **Read** — `GET /market-data/snapshot`. Request a refresh with `POST /market-data/refresh?symbol=EURUSD&provider=TWELVE_DATA`. The symbol is required.
+- **Curves** — GET `/market-data/curves`, `/market-data/curves/<provider>` or `/market-data/curves/<provider>/<name>/<date>`.
 
-`GET /monitoring/status` has one entry per service and for `postgres`: `status` (`UP`,
-`DEGRADED`, `DOWN` or the service's own health status), `p95_ms` (the service's HTTP p95),
-`last_checked`, `response_time_ms` when the probe answered, and `error`, `reason` or
-`metrics_error` when they apply. An
-`UP` service is `DEGRADED` when its HTTP p95 is above `DEGRADED_P95_MS` (default 1,000 ms) or its
-signal p95 is above `DEGRADED_SIGNAL_P95_MS` (default 10 ms); `reason` names each one above. The
-entry of a service whose `/metrics` has a `signals` section also has `signal_p95_ms`
-(`signals.latency_us.p95` in milliseconds, null without samples) and `stream` (that section's
-`stream` object).
+### Quote and bar history
+
+`GET /market-data/quotes/<provider>/<symbol>/history` accepts either `limit` (1–200, default 60)
+or `from` (an ISO timestamp within 5,000 minutes, URL-encode any plus sign). It returns stored
+quotes, newest first, with `truncated` when the range holds more than 5,000 rows. Missing minutes
+can reflect market closures.
+
+`GET /market-data/capabilities` gives `ticks` and `bar_intervals` in seconds by provider.
+Finnhub supplies ticks. Twelve Data serves 60, 300, 900, 3,600 and 86,400 second bars.
+
+`GET /market-data/bars/<provider>/<symbol>/history?interval_seconds=…&limit=…&max_missing=…`
+
+- **Bars** — oldest first, `limit` 1–5,000 (default 300). Each has `start_time`, `end_time`,
+  `open`, `high`, `low`, `close` and `received_at`.
+- **Timing** — `last_close` is the latest stored end. `expected_close` follows the provider’s
+  grid. An AAPL hour starts at half past the hour. Equity days end at exchange midnight.
+  FX and commodity days start at 07:00 Sydney time.
+- **Status** — `market_open` can be null. Check `error` and `freshness` together.
+
+| Freshness | Meaning |
+| --- | --- |
+| `FRESH` | Stored bars are within `max_missing` of the expected close (default 0). |
+| `STALE` | More bars are missing and the provider request failed or was refused. |
+| `MARKET_CLOSED` | More bars are missing and the provider reports a closed market. |
+| `UNCONFIRMED` | More bars are missing and the provider supplied no newer bar. |
+
+Market Data can request bars for one credit if the stored history is short, the gap
+exceeds `max_missing` or the market is closed. While open, missing bars allow another
+request after 30 seconds. While closed, requests stop once a fetch adds no newer bar.
+Normal Twelve Data polls also store one-minute bars.
+
+Expect 400 for invalid numbers or limits, 404 for an unknown provider, 409 for an
+unsupported interval or unwatched pair, and 503 for provider failure without stored bars.
+
+## Pricing
+
+- **Preview** — `POST /pricing/price` with [ticket inputs](#submit-and-reconcile-an-order).
+- **Active positions** — `GET /pricing/valuations` or `GET /pricing/valuations/<trade_id>`. A retired ID returns 404.
+- **Risk** — `GET /pricing/book-risk`.
+- **Curve** — `GET /pricing/curves/<name>/at?maturity_years=5`. Up to 50 years, with optional `payments_per_year` (1–12) or `index_tenor` (`3M` or `6M`).
 
 On a trade valuation, `fair_value` is the full position value and `quoted_price` follows
 the instrument's display convention. Pricing also publishes the full amount as `market_value`.
@@ -89,154 +116,142 @@ The gateway returns the original quote or valuation status and its `stale_at` de
 Check both before displaying a live price. A quiet stream can pass the deadline without
 another event. A position with missing marks remains `PENDING` and reports `unvalued`.
 
-Both trade lists take `status=ACTIVE` or `CLOSED`, `book_id`, `asset_class`, `symbol`,
-`limit` (1–500, default 100), `offset` and `client_request_id`: one key or a comma-separated
-list of up to 500, matched exactly; an empty value or more keys return 400. The list travels in
-the URL, so in practice about 100 UUID-sized keys fit in one request, and a key that itself
-contains a comma cannot be matched through this filter. Each trade row, in
-the lists and in `GET /blotter/trades/<trade_id>`, carries `client_request_id`, the key of the
-**opening** order; a strategy's open order uses its signal ID. Use order status for closes,
-moves and rejections. The UI requests 250 rows at a time by lifecycle. Its book, asset and text
-filters work on loaded rows.
+## Books
 
-`GET /market-data/quotes/<provider>/<symbol>/history` accepts either `limit` (1–200, default 60)
-or `from` (an ISO timestamp within 5,000 minutes, URL-encode any plus sign). It returns stored
-quotes, newest first, with `truncated` when the range holds more than 5,000 rows. Missing minutes
-can reflect market closures.
+- GET `/books/books` or `/books/books/<book_id>`.
+- POST `/books/books` with `name` (up to 60 characters), `expected_asset_class` and optional `description` (up to 200). Success returns 201.
+- PUT `/books/books/<book_id>` to edit fields. DELETE at the same path deactivates the book.
+- Invalid input returns 400. A missing book returns 404. A duplicate name returns 409.
+  Active trades also cause 409 on deactivation or asset class change.
 
-`GET /market-data/capabilities` lists, per provider, `ticks` (its quotes can be built into bars)
-and `bar_intervals` (the closed provider bars it serves, in seconds). Twelve Data serves 60, 300,
-900, 3,600 and 86,400; Finnhub serves ticks only.
+## Blotter
 
-`GET /market-data/bars/<provider>/<symbol>/history?interval_seconds=…&limit=…&max_missing=…`
-returns up to `limit` (1–5,000, default 300) closed provider bars, oldest first, each with
-`start_time`, `end_time`, `open`, `high`, `low`, `close` and `received_at`. Bars follow the
-provider's grid: an AAPL hour starts at :30, an equity day ends at midnight in the exchange's time
-zone, and an FX or commodity day starts at 07:00 in Sydney (20:00 or 21:00 UTC). The response also has `last_close` (the newest
-bar's end), `expected_close` (the newest bar end that should have passed on that grid),
-`market_open` (null when unknown), `error` and `freshness`:
+- **Totals** — `GET /blotter/books/summary?currency=PLN` requests converted P&L.
+- **Lists** — `GET /blotter/trades` returns a page. `GET /blotter/trades/overview` adds global book counts.
+- **Detail** — `GET /blotter/trades/<trade_id>` includes the latest valuation. Append `/valuations` or `/audit-logs` for up to 100 recent records each.
 
-- `FRESH`: bars are stored and at most `max_missing` (default 0) are missing before
-  `expected_close`;
-- `STALE`: more are missing and the provider request failed or was refused;
-- `MARKET_CLOSED`: more are missing and the provider reports the market closed;
-- `UNCONFIRMED`: more are missing and the provider had no newer bar.
+Both lists accept `status` (`ACTIVE` or `CLOSED`), `book_id`, `asset_class`, `symbol`,
+`limit` (1–500, default 100) and `offset`.
 
-Market Data asks the provider, at one credit a request, when fewer than `limit` bars are stored,
-more than `max_missing` are missing or the market is closed, and stores what it gets. While the
-market is open it asks again every 30 seconds as long as bars are missing; while it is closed, it
-asks until a request brings no newer bar. Non-integer parameters or a `limit` out of range return 400, an unknown provider 404,
-an interval the provider does not serve or a pair not on its watchlist 409, and a provider
-failure with no bar stored 503.
+`client_request_id` matches the **opening** order exactly. For a strategy this is the
+opening signal ID. Use order status for closes, moves and rejections.
 
-Every Twelve Data poll also stores the closed one-minute bars it reads, so one-minute bar history
-grows without extra credits.
+- Supply one key or up to 500 comma-separated keys. An empty value or too many keys returns 400.
+- URL length limits a request to roughly 100 UUID-sized keys. A comma inside a key prevents matching.
+- The UI loads 250 rows per lifecycle page and filters loaded rows by book, asset and text.
 
-### Strategies
+## Monitoring
 
-`GET /strategy/intervals` lists the bar intervals a strategy can use with each provider: the
-provider's own bars and, for a provider that sends ticks, tick, 60, 300 and 900 second bars
-built from quotes. A quote falls in the bar `floor(provider_timestamp / interval)`. The first
-quote of a later interval closes that bar. The price is `last`, or the bid–ask midpoint when
-`last` is missing. Interval 0 makes every quote a bar. Gaps create no empty bars. An observation
-is rejected if it has no usable price or if its time repeats or goes back. The log counts
-rejections by reason.
+- `GET /monitoring/status` lists each service and `postgres` with `status`, `p95_ms`,
+  `last_checked` and, when available, `response_time_ms`, `error`, `reason` and `metrics_error`.
+- `GET /monitoring/audits` filters by `correlation_id`, `entity_id`, `since`, `severity`,
+  `service`, `event_type` and `limit`.
+- `GET /monitoring/logs` accepts `service`, `level`, `q` and `limit`.
 
-`POST /strategy/strategies` takes `type`, `market_data_provider` (`FINNHUB` or `TWELVE_DATA`),
-`symbol`, optional `params` and optional `bar_interval_seconds` (default 60, one of that
-provider's intervals). Missing parameters take the catalog defaults. The asset class comes from
-the watchlist; a supplied `asset_class` must match it. Creation returns 201 with the strategy
-state, even while the bars are still loading. The strategy is stored first, so it survives a
-restart.
+An `UP` service becomes `DEGRADED` above `DEGRADED_P95_MS` (HTTP, default 1,000 ms)
+or `DEGRADED_SIGNAL_P95_MS` (signals, default 10 ms). The `reason` identifies exceeded
+thresholds. A `signals` metrics section also supplies `stream` and `signal_p95_ms`
+(converted from microseconds, null without samples).
+
+## Strategies
+
+[Configure](#configure-a-strategy) · [State](#strategy-state) · [Bars](#bars-and-preview) · [Replay](#replay) · [Signals](#signal-history) · [Metrics](#strategy-health-and-metrics)
+
+### Configure a strategy
+
+`GET /strategy/catalog` lists supported types and parameters.
+
+`GET /strategy/intervals` lists each provider’s bars and supported quote intervals.
+
+- **Tick mode** — interval 0 makes each quote a bar.
+- **Timed quotes** — 60, 300 or 900 seconds. Group by `floor(provider_timestamp / interval)`.
+  The first quote of a later interval closes the bar. Gaps produce no empty bars.
+- **Price** — use `last` or the bid–ask midpoint. Ignore unusable prices and repeated or older timestamps.
+
+`POST /strategy/strategies` persists the configuration and returns 201 with the current
+state. Loading history can continue after the response.
 
 | Field | Values |
 |---|---|
-| `execution_mode` | `PAPER` (default): signals only. `LIVE`: a change to `LONG` opens a BUY trade, `LONG` to `FLAT` closes it. |
-| `book_id` | `LIVE` only: an active book whose `expected_asset_class` is the pair's asset class. Ignored and stored empty for `PAPER`. |
-| `quantity` | `LIVE` only: units per trade, 1 to 1,000,000, whole for `EQUITY`. Ignored and stored empty for `PAPER`. |
+| `type`, `params` | Catalog type and optional parameters. Missing parameters use catalog defaults. |
+| `market_data_provider`, `symbol` | A watched pair on `FINNHUB` or `TWELVE_DATA`. Optional `asset_class` must match the watchlist. |
+| `bar_interval_seconds` | A supported interval. Defaults to 60. |
+| `execution_mode` | `PAPER` (default) produces signals. `LIVE` also buys on entry to `LONG` and closes on `LONG` to `FLAT`. |
+| `book_id` | Active, compatible book for `LIVE`. Ignored and stored empty for `PAPER`. |
+| `quantity` | 1–1,000,000 units for `LIVE`, whole for `EQUITY`. Ignored and stored empty for `PAPER`. |
 
-Errors:
+- **400** — invalid type, parameters, interval or execution mode. `LIVE` requires a valid quantity and the UUID of an active, compatible book.
+- **409** — the pair is missing from this provider’s watchlist.
+- **503** — a dependency is unavailable or the runner is busy.
 
-- 400 for an invalid type, parameter or interval, an `execution_mode` other than `PAPER` or
-  `LIVE`, or a `LIVE` strategy without a UUID `book_id` or a valid `quantity`, with an unknown or
-  inactive book, or with a book of another asset class;
-- 409 for a pair not on that provider's watchlist;
-- 503 when Market Data, Books (for `LIVE`) or the database does not answer, or the runner is busy.
+`LIVE` uses `POST /trade-action/trade-actions`. Opens set `source` to `STRATEGY_SERVICE`.
+The signal ID becomes `client_request_id` and the bar close becomes `client_seen_price`.
+Check execution via order status or trade events. Strategy records `TRADE_ACTION_SENT`,
+`TRADE_ACTION_FAILED` and `POSITION_MISMATCH` audits.
 
-A `LIVE` order:
+### Update or delete
 
-- goes to `POST /trade-action/trade-actions` with `source` `STRATEGY_SERVICE`;
-- has `client_request_id` = the signal's `signal_id` and `client_seen_price` = the signal bar's
-  close; Trade Action sets the trade price;
-- shows its outcome in the Trade Action status, the trade stream and the `TRADE_ACTION_SENT`,
-  `TRADE_ACTION_FAILED` and `POSITION_MISMATCH` audits.
-
-`PUT /strategy/strategies/<id>` takes exactly one field and returns 200 with the strategy state:
+`PUT /strategy/strategies/<id>` takes exactly one field and returns 200 with the state.
 
 | Body | Effect |
 |---|---|
-| `{"status": "PAUSED"}` | The strategy keeps taking bars; it publishes no `signal_update`, stores no signal and sends no order. Audit `STRATEGY_PAUSED`. |
-| `{"status": "ACTIVE"}` | Resumes. Nothing is caught up: the next state change is published. Audit `STRATEGY_RESUMED`. |
+| `{"status": "PAUSED"}` | Keep processing bars. Skip signal publication, signal storage and orders. Audit `STRATEGY_PAUSED`. |
+| `{"status": "ACTIVE"}` | Resume on the next state change. Skip missed transitions. Audit `STRATEGY_RESUMED`. |
 | `{"params": {...}}` | Replaces the parameters, validated and defaulted as on creation. The strategy replays quietly from its anchor with the new parameters, without signals or orders. Audit `STRATEGY_UPDATED` with `old_params` and `new_params`. |
 
 - Pausing a paused strategy or resuming an active one changes nothing, writes no audit and
   returns 200.
 - A paused strategy stays paused after a restart.
-- Errors: 400 for any other body, status or invalid params; 404 for an unknown strategy; 503
-  when the database does not answer or the runner is busy.
+- Invalid requests return 400, an unknown strategy 404 and database or runner unavailability 503.
 
-DELETE marks the strategy `DELETED`. Deleting the last strategy of a series also deletes the
-series' stored bars. Deleting a `LIVE` strategy does not close its open trade. Pausing a `LIVE`
-strategy, or changing its parameters, while it holds an open trade sends no order. If its state
-is `FLAT` when it resumes, or after the replay, the trade stays open, and the next close attempt
-without an open trade is audited as `POSITION_MISMATCH`. A change held back while the series is
-`STALE` works the same way: a held-back close leaves the trade open, and after a held-back open
-the next close without an open trade is audited as `POSITION_MISMATCH`.
+`DELETE /strategy/strategies/<id>` marks the strategy `DELETED`. Removing the last
+strategy on a series deletes its stored bars. Open trades stay open. Pause, parameter
+replay and stale periods can suppress a transition. A later close without a matching
+open trade produces a `POSITION_MISMATCH` audit.
 
-GET and DELETE `/strategy/strategies/<id>` return the configuration: `strategy_id`, `type`,
-`params`, `symbol`, `market_data_provider`, `asset_class`, `bar_interval_seconds`,
-`execution_mode`, `book_id`, `quantity` (a decimal string), `status` (`ACTIVE` or `PAUSED`)
-and `created_at`. The
-state, returned by `/state`, the list and creation, adds:
+### Strategy state
 
-- `state` (the signal: `WAIT`, `FLAT` or `LONG`), `position` (`FLAT` or `LONG`),
-  `position_since` (the `bar_time` of the bar the current position began on; for a strategy that
-  has held no position since it started, the oldest bar the strategy holds; null before the
-  first bar),
-  `reason`, `indicators`;
-- `warmup` (`required_bars`, `bars_seen`, `ready`, `source`), `last_bar_time`, `last_price`;
-- `data_kind` (`BARS` from the provider or `QUOTES` built into bars), `data_status`,
-  `market_closed`, `last_data_time` (provider time of the newest quote or bar end),
-  `last_data_received_at`, `last_data_age_seconds` and `last_error`.
+GET `/strategy/strategies/<id>` returns the configuration. DELETE returns the last
+configuration before removal.
+
+- **Identity** — `strategy_id`, `type`, `params`, `created_at` and `status` (`ACTIVE` or `PAUSED`).
+- **Series** — `symbol`, `market_data_provider`, `asset_class` and `bar_interval_seconds`.
+- **Orders** — `execution_mode`, `book_id` and `quantity` (decimal string when present).
+
+`GET /strategy/strategies` and `GET /strategy/strategies/<id>/state` include the fields
+below, as do creation and update responses.
+
+- **Signal** — `state` (`WAIT`, `FLAT` or `LONG`), `reason` and `indicators`.
+- **Position** — `position` (`FLAT` or `LONG`) and `position_since`, the starting bar time.
+  Before the first position this is the oldest held bar, or null without bars.
+- **Progress** — `warmup` (`required_bars`, `bars_seen`, `ready`, `source`), `last_bar_time` and `last_price`.
+- **Data** — `data_kind` (provider `BARS` or aggregated `QUOTES`), `data_status`, `market_closed`,
+  `last_data_time` (provider time or bar end), `last_data_received_at`, `last_data_age_seconds` and `last_error`.
 
 The signal continues from the warm-up history. The position opens only on a change to `LONG` on
 a bar closed after `created_at`.
 
-`data_status` is `LOADING` while the series loads history and holds the stream back. After that
-it follows the ticket's freshness rule on the pair's latest state: the newer of the last
-stream event and the snapshot Market Data served when the stream connected. It is `STALE` when
-that state is stale or Market Data has none. Otherwise it is `LIVE`. A closed market stays `LIVE` with `market_closed: true`.
+| `data_status` | Visible behavior |
+| --- | --- |
+| `LOADING` | History is loading. Stream observations wait. |
+| `LIVE` | The latest snapshot or stream observation passes freshness checks. A closed market can still be live with `market_closed: true`. |
+| `STALE` | Missing or expired data. Responses show `WAIT` and `STALE_DATA`. Indicators and simulated positions keep updating. Orders stop and open trades remain open. |
 
-While `data_status` is `STALE`, `GET` responses and the POST and PUT responses show `state`
-`WAIT` and `reason` `STALE_DATA`; the other fields keep their real values. The strategy's own
-state, chart, since-start results and `position` go on following the bars, but a change of state
-sends no order, so an open trade stays open. Once the status is `LIVE` again, the strategy's own
-state shows.
+### Bars and preview
 
-`/strategy/strategies/<id>/bars` returns closed bars. Each has `bar_time`, `end_time`, `open`,
-`high`, `low`, `close`, `quotes`, `source`, `complete: true`, and the `indicators`, `state` and
-`reason` after that bar. `open_bar` is the bar still being built, with `complete: false`. It is
-null when no bar is being built, which is always the case for provider bars. The response also
-has:
+`GET /strategy/strategies/<id>/bars?limit=…` returns closed bars (1–300, default 300).
+Each has `bar_time`, `end_time`, `open`, `high`, `low`, `close`, `quotes`, `source`,
+`complete: true` and the resulting `indicators`, `state` and `reason`. The separate
+`open_bar` has `complete: false` or is null, including for provider bars.
 
-- `historical_simulation`: `signals` and `summary` on the bars that ended by `created_at` (null
+- `historical_simulation` — `signals` and `summary` on the bars that ended by `created_at` (null
   until the warm-up ends). A signal has `entry_time`, `entry_price`, `entry_reason`, `exit_time`,
   `exit_price`, `exit_reason`, `bars`, `return` as a fraction and `status`. The `status` is
   `CLOSED`, or `UNFINISHED` when the signal is still `LONG` at the last bar. An `UNFINISHED`
   signal is marked at that bar's close and left out of `closed`, `wins` and `hit_rate`. The
   summary also has `signals`, `strategy_return`, `buy_and_hold_return`, `long_bars`, `bars`,
   `from` and `to`, counted from the first ready bar.
-- `since_start`: `started_at`, `positions` (the same fields as a signal, with `status` `OPEN` or
+- `since_start` — `started_at`, `positions` (the same fields as a signal, with `status` `OPEN` or
   `CLOSED`) and a summary. The summary has `bars` closed since start, `signals`, `closed`, `wins`,
   `hit_rate`, `strategy_return`, and `buy_and_hold_return` from the last close before start.
 
@@ -246,11 +261,13 @@ with `asset_class`, `state`, `reason`, `warmup` (without `source`), `data_kind`,
 same 400, 409 and 503 as creation. A preview accepts provider bars that are one bar behind, so
 changing parameters reads the stored bars.
 
-`POST /strategy/replay` takes `type`, optional `params` and `prices`, consecutive bar closes. It
-runs a new instance of the strategy over them and creates nothing: no strategy, no stored row, no
-`signal_update`, and the runner is not involved. `POST /strategy/strategies/<id>/replay` takes
-`{"prices": [...]}` and does the same with a new instance of that strategy's type and params; the
-running strategy is not touched. Both return 200 with:
+### Replay
+
+- `POST /strategy/replay` takes `type`, optional `params` and consecutive closes in `prices`.
+- `POST /strategy/strategies/<id>/replay` takes `{"prices": [...]}` and uses the saved type and parameters.
+
+Both run a fresh instance outside the runner, without storing data or publishing signals.
+A successful response returns 200.
 
 | Field | Value |
 |---|---|
@@ -259,36 +276,41 @@ running strategy is not touched. Both return 200 with:
 | `ready_from` | The index of the first state that is not `WAIT`, or null when the prices never complete the warm-up. |
 | `elapsed_us` | The time of the loop over the prices, in microseconds. |
 
-Errors: 400 for a body that is not a JSON object, an unknown type, invalid params, or `prices`
-that is not a list of 1 to 1,000,000 finite positive numbers (booleans and strings are refused);
-404 for an unknown strategy; 413 for a body over 32 MiB. The gateway accepts bodies up to 1 MB.
+- **400** — invalid JSON object, type, parameters or prices. Send 1–1,000,000 finite positive numbers. Strings and booleans are invalid.
+- **404** — unknown strategy.
+- **413** — service limit of 32 MiB. The gateway limits bodies to 1 MB.
 
-`GET /strategy/signals` reads stored signals, newest bar first, optionally for one strategy or
-symbol. An invalid `strategy_id` or `limit` returns 400; an unavailable database returns 503.
-`/signals/latest` returns the last signal of each running strategy from memory, so it is empty
-after a restart until the next change. Items have the `signal_update` fields below. Stored
-signals leave out `type` and `bar_interval_seconds` and add `trade_client_request_id`: the
-`signal_id` when the signal handed an order to Strategy's order worker, else null.
+### Signal history
 
-Strategy's `/health` adds `strategy_writer` and `strategy_orders`:
+- `GET /strategy/signals` returns stored changes newest bar first. Filter by `strategy_id`,
+  `symbol` and `limit` (1–1,000, default 100). Invalid ID or limit returns 400. Database failure returns 503.
+- `GET /strategy/signals/latest` returns the last signal in memory per running strategy.
+  Restart clears this view until the next event.
+- Stored records omit `type` and `bar_interval_seconds` from [signal events](#signal-events).
+  They add `trade_client_request_id`, equal to `signal_id` if handed to the order worker, otherwise null.
 
-- `depth`: orders waiting;
-- `sent`: orders accepted by Trade Action;
-- `failed`: orders not accepted;
-- `dropped`: orders dropped because the order queue was full.
+### Strategy health and metrics
 
-Strategy's `/metrics` adds `signals`:
+`GET /strategy/health` reports the market connection and two queues.
+
+- `strategy_writer` — `depth`, `written`, `batches`, `replaced`, `dropped` and `failed_items` for background persistence.
+- `strategy_orders` — `depth` waiting, `sent` accepted by Trade Action, `failed` unaccepted and `dropped` due to a full queue.
+
+`GET /strategy/metrics` adds `signals`. Timing starts at stream receipt (`t0`),
+passes through strategy updates (`t1`) and ends just before signal publication (`t2`).
+Both timing metrics report `p50`, `p95`, `p99` and `max` in microseconds over the
+latest eligible stream signals. Values are null without samples.
 
 | Field | Value |
 |---|---|
 | `observations_received` | Market Data stream events read as quotes or bars since start. |
-| `observations_rejected` | Stream observations a series' bar builder rejected; an observation that feeds two series can count twice. |
+| `observations_rejected` | Rejected observations per series. One observation can count twice. |
 | `bars_closed` | Bars that closed on a series from the stream or Market Data's history, not stored bars replayed. |
-| `signals_emitted` | Published state changes; `WAIT` with `STALE_DATA` is not counted. |
+| `signals_emitted` | Published state changes excluding `STALE_DATA` warnings. |
 | `strategies_active` | Running strategies that are not paused. |
-| `latency_us` | `p50`, `p95`, `p99` and `max` of `latency_us` (`t0` to `t2`) over the last `window` signals from the stream; null without samples. A signal from an observation that waited through a history load is left out: its time includes the load. |
-| `strategy_update_us` | The same for `t0` to `t1`, until every strategy on the series took the bar. |
-| `window` | How many signals the percentiles cover at most: `STRATEGY_METRICS_WINDOW` (default 10,000). |
+| `latency_us` | Stream receipt to signal (`t0` to `t2`). Excludes observations held during a history load. |
+| `strategy_update_us` | Stream receipt to completion of all strategy updates for the bar (`t0` to `t1`). |
+| `window` | Sample limit from `STRATEGY_METRICS_WINDOW` (default 10,000). |
 | `samples` | How many signals the window holds now. |
 | `persistence_queue_depth` | Records waiting for the writer. |
 | `order_queue_depth` | Orders waiting for the order worker. |
@@ -304,40 +326,36 @@ Strategy's `/metrics` adds `signals`:
 | `/monitoring/logs/stream` | `run`, `log_line` | Reload recent logs. |
 | `/strategy/signals/stream` | `signal_update` | Live only. Read missed signals from `GET /strategy/signals`. |
 
-Every Market Data event carries `stream_id` and `event_id`; a consumer ignores event types it does not use.
-`market_bar` is a closed one-minute Twelve Data bar, published once after the poll that brought
-it: `provider`, `symbol`, `interval_seconds` (60), `start_time`, `end_time`, `open`, `high`,
-`low`, `close`, `received_at`, `event_time` and the pair's freshness inputs `stale_after_seconds`,
-`closed_stale_after_seconds` and `market_open`. Its close is also published as the pair's
-`market_tick`.
+Only the trade stream supports replay. Slow subscribers can be disconnected when
+their buffer fills. The browser refreshes trades and checks pending orders on reconnect.
 
-`signal_update` is published once for each change of a strategy's signal on a closed bar after
-its warm-up, while the series is not `STALE`. It is never published during a warm-up or a
-restart. Its fields are `signal_id` (a UUIDv5 of the strategy and `bar_time`), `strategy_id`,
-`type`, `symbol`, `market_data_provider`,
-`bar_interval_seconds`, `bar_time`, `price` (the bar's close), `previous_state`, `state`,
-`reason`, `indicators`, `quote_received_at` (when Strategy received the event or the history
-response that closed the bar), `emitted_at` and `latency_us`. `latency_us` is the time from
-`quote_received_at` to `emitted_at`, measured on Strategy's monotonic clock.
+### Market events
 
-When a series whose pair has freshness facts from Market Data turns `STALE`, each warmed, active
-strategy on it with at least one bar publishes one `signal_update` with `state` `WAIT` and
-`reason` `STALE_DATA`. It is published once per stale period; a history load in between does not
-repeat it. A strategy resumed, warmed up or added while the series is already `STALE` gets none; its
-state reads `WAIT` and `STALE_DATA` all the same. While the pair has no freshness facts yet, for
-example after a restart before Market Data's first snapshot, nothing is published; the event
-comes once the facts show the series is `STALE`.
+Every event carries `stream_id` and `event_id`. `market_bar` reports one closed
+Twelve Data minute with `provider`, `symbol`, `interval_seconds` (60), `start_time`,
+`end_time`, `open`, `high`, `low`, `close`, `received_at`, `event_time`,
+`stale_after_seconds`, `closed_stale_after_seconds` and `market_open`.
+The close also supplies the pair’s `market_tick`.
 
-- `previous_state` is the strategy's state, which it keeps;
-- `bar_time`, `price` and `indicators` are those of its last bar;
-- `signal_id` is a UUIDv5 of the strategy and `<bar_time> STALE_DATA`, so it differs from a state
-  change on the same bar;
-- `quote_received_at` is Market Data's receipt time of the pair's last data, the same value as the
-  state's `last_data_received_at`;
-- `latency_us` counts from the once-a-second check that found the series `STALE`.
+### Signal events
 
-This event is not stored, so `GET /strategy/signals` does not return it, and it sends no order.
-`/signals/latest` shows it until the next signal. Nothing is published when data returns.
+`signal_update` reports a state change on a closed bar after warm-up. Pauses,
+historical replay and stale data suppress normal transitions.
 
-The browser refreshes trades on reconnect and checks pending orders by key. Only the trade
-stream supports replay. Slow subscribers can be disconnected when their buffer fills.
+| Fields | Meaning |
+| --- | --- |
+| `signal_id`, `strategy_id`, `type` | UUIDv5 of strategy and bar time, owning strategy and model |
+| `symbol`, `market_data_provider`, `bar_interval_seconds` | Series |
+| `bar_time`, `price`, `indicators` | Bar start, close and indicator values |
+| `previous_state`, `state`, `reason` | Transition and trigger |
+| `quote_received_at`, `emitted_at`, `latency_us` | Receipt of the event or history response, emission time and elapsed microseconds on the monotonic clock |
+
+**Stale warning.** A warmed, active strategy with a bar emits one `WAIT` with
+`STALE_DATA` when freshness information confirms a new stale period. Adding, resuming
+or warming a strategy during that period does not repeat the warning.
+
+- `previous_state` retains the internal signal. Bar fields use the last closed bar.
+- The UUIDv5 input adds `STALE_DATA` to the bar time. `quote_received_at` uses Market Data’s
+  last receipt time. Latency starts at the once-per-second freshness check.
+- The warning appears in `/strategy/signals/latest` until replaced. It creates no stored
+  signal or order. Recovery alone emits no event.

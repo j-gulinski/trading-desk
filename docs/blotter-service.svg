@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="345" viewBox="0 0 800 345" role="img" aria-labelledby="title desc">
+  <title id="title">Blotter · from trades to portfolio totals</title>
+  <desc id="desc">The ledger and live marks meet by trade and book ID. Summaries combine active and closed positions per currency.</desc>
+  <defs>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+      <path d="M0 1 L9.5 5 L0 9 Z" fill="#1d2327"/>
+    </marker>
+    <style>
+      text { font-family: Arial, sans-serif; font-size: 15px; fill: #1d2327; text-anchor: middle; }
+      .name { font-weight: 700; font-size: 16px; }
+      .note, .label { font-size: 14px; fill: #505d64; }
+      .box rect { stroke: #1d2327; stroke-width: 1.4; fill: white; }
+      .external rect { fill: #efede7; }
+      .core rect { stroke-width: 2.4; }
+      .flow { fill: none; stroke: #1d2327; stroke-linejoin: round; stroke-width: 1.4; marker-end: url(#arrow); }
+      .label { stroke: white; stroke-width: 4; paint-order: stroke; stroke-linejoin: round; }
+      .frame { fill: none; stroke: #9aa3a8; stroke-width: 1.2; stroke-dasharray: 5 5; }
+    </style>
+  </defs>
+  <rect width="800" height="345" rx="12" fill="white"/>
+  <rect class="frame" x="278" y="12" width="244" height="321" rx="14"/>
+  <text class="name" x="400.0" y="36">Blotter</text>
+  <g class="box external">
+    <rect x="13" y="59" width="194" height="60" rx="8"/>
+  <text class="name" x="110" y="86">Pricing</text>
+  <text class="note" x="110" y="106">active valuations</text>
+  </g>
+  <g class="box">
+    <rect x="303" y="59" width="194" height="60" rx="8"/>
+  <text class="name" x="400" y="86">Live cache</text>
+  <text class="note" x="400" y="106">trade ID + book ID</text>
+  </g>
+  <g class="box external">
+    <rect x="593" y="59" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="86">PostgreSQL</text>
+  <text class="note" x="690" y="106">ledger and history</text>
+  </g>
+  <g class="box core">
+    <rect x="303" y="164" width="194" height="60" rx="8"/>
+  <text class="name" x="400" y="191">Match positions</text>
+  <text class="note" x="400" y="211">attach current marks</text>
+  </g>
+  <g class="box external">
+    <rect x="13" y="164" width="194" height="60" rx="8"/>
+  <text class="name" x="110" y="191">Trade detail</text>
+  <text class="note" x="110" y="211">value, history and audit</text>
+  </g>
+  <g class="box">
+    <rect x="303" y="252" width="194" height="60" rx="8"/>
+  <text class="name" x="400" y="279">Book totals</text>
+  <text class="note" x="400" y="299">group by currency</text>
+  </g>
+  <g class="box external">
+    <rect x="593" y="252" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="279">Portfolio</text>
+  <text class="note" x="690" y="299">reported P&amp;L</text>
+  </g>
+  <path class="flow" d="M207 89 H303"/>
+  <text class="label" x="255" y="79">SSE</text>
+  <path class="flow" d="M400 119 V164"/>
+  <path class="flow" d="M593 114 H530 V194 H497"/>
+  <text class="label" x="587" y="184">trade details</text>
+  <path class="flow" d="M303 194 H207"/>
+  <text class="label" x="255" y="184">HTTP</text>
+  <path class="flow" d="M400 224 V252"/>
+  <path class="flow" d="M497 282 H593"/>
+  <text class="label" x="545" y="272">HTTP</text>
+  <path class="flow" d="M690 119 V235 H422 V252"/>
+  <text class="label" x="575" y="225">totals and FX</text>
+</svg>

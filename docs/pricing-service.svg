@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="396" viewBox="0 0 800 396" role="img" aria-labelledby="title desc">
+  <title id="title">Pricing · route each update to the affected trades</title>
+  <desc id="desc">A reverse index connects market inputs to active trades. The model values each affected position. Live samples and final valuations reach PostgreSQL by separate paths.</desc>
+  <defs>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+      <path d="M0 1 L9.5 5 L0 9 Z" fill="#1d2327"/>
+    </marker>
+    <style>
+      text { font-family: Arial, sans-serif; font-size: 15px; fill: #1d2327; text-anchor: middle; }
+      .name { font-weight: 700; font-size: 16px; }
+      .note, .label { font-size: 14px; fill: #505d64; }
+      .box rect { stroke: #1d2327; stroke-width: 1.4; fill: white; }
+      .external rect { fill: #efede7; }
+      .core rect { stroke-width: 2.4; }
+      .flow { fill: none; stroke: #1d2327; stroke-linejoin: round; stroke-width: 1.4; marker-end: url(#arrow); }
+      .label { stroke: white; stroke-width: 4; paint-order: stroke; stroke-linejoin: round; }
+      .frame { fill: none; stroke: #9aa3a8; stroke-width: 1.2; stroke-dasharray: 5 5; }
+    </style>
+  </defs>
+  <rect width="800" height="396" rx="12" fill="white"/>
+  <path class="frame" d="M293 10 H509 Q523 10 523 24 V144 Q523 158 537 158 H780 Q794 158 794 172 V247 Q794 261 780 261 H537 Q523 261 523 275 V372 Q523 386 509 386 H293 Q279 386 279 372 V24 Q279 10 293 10 Z"/>
+  <text class="name" x="401" y="34">Pricing</text>
+  <g class="box external">
+    <rect x="13" y="55" width="194" height="60" rx="8"/>
+  <text class="name" x="110" y="82">Market Data</text>
+  <text class="note" x="110" y="102">quotes and curves</text>
+  </g>
+  <g class="box core">
+    <rect x="303" y="55" width="194" height="60" rx="8"/>
+  <text class="name" x="400" y="82">Pricing state</text>
+  <text class="note" x="400" y="102">market and trade index</text>
+  </g>
+  <g class="box external">
+    <rect x="593" y="55" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="82">Trade Action</text>
+  <text class="note" x="690" y="102">committed events</text>
+  </g>
+  <g class="box">
+    <rect x="303" y="180" width="194" height="60" rx="8"/>
+  <text class="name" x="400" y="207">Valuation engine</text>
+  <text class="note" x="400" y="227">price, value and P&amp;L</text>
+  </g>
+  <g class="box external">
+    <rect x="13" y="180" width="194" height="60" rx="8"/>
+  <text class="name" x="110" y="207">Blotter and UI</text>
+  <text class="note" x="110" y="227">live marks and risk</text>
+  </g>
+  <g class="box">
+    <rect x="593" y="180" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="207">Sample writer</text>
+  <text class="note" x="690" y="227">periodic live values</text>
+  </g>
+  <g class="box">
+    <rect x="303" y="305" width="194" height="60" rx="8"/>
+  <text class="name" x="400" y="332">Finalize close</text>
+  <text class="note" x="400" y="352">exit price and P&amp;L</text>
+  </g>
+  <g class="box external">
+    <rect x="593" y="305" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="332">PostgreSQL</text>
+  <text class="note" x="690" y="352">valuation history</text>
+  </g>
+  <path class="flow" d="M207 85 H303"/>
+  <text class="label" x="255" y="75">SSE</text>
+  <path class="flow" d="M593 85 H497"/>
+  <text class="label" x="545" y="75">SSE</text>
+  <path class="flow" d="M400 115 V180"/>
+  <text class="label" x="463" y="150">affected trades</text>
+  <path class="flow" d="M303 210 H207"/>
+  <text class="label" x="246" y="200">SSE</text>
+  <path class="flow" d="M497 210 H593"/>
+  <text class="label" x="548" y="196">sample</text>
+  <path class="flow" d="M690 240 V305"/>
+  <text class="label" x="732" y="276">batch</text>
+  <path class="flow" d="M347 115 V143 H291 V270 H400 V305"/>
+  <text class="label" x="354" y="262">trade closed</text>
+  <path class="flow" d="M497 335 H593"/>
+  <text class="label" x="545" y="325">commit</text>
+  <path class="flow" d="M303 335 H110 V240"/>
+  <text class="label" x="205" y="325">final update · SSE</text>
+</svg>
