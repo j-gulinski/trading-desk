@@ -24,6 +24,7 @@ export const TRADE_COLUMNS = [
     cellClass: 'data-table__cell--key',
   },
   { id: 'book', label: 'Book', required: true, sortable: true, defaultDirection: 'asc' },
+  { id: 'source', label: 'Source', sortable: true, defaultDirection: 'asc' },
   { id: 'assetClass', label: 'Class', sortable: true, defaultDirection: 'asc' },
   { id: 'symbol', label: 'Instrument', sortable: true, defaultDirection: 'asc' },
   { id: 'side', label: 'Position', sortable: true, defaultDirection: 'asc' },
@@ -115,6 +116,7 @@ export const TRADE_COLUMNS = [
 export const DEFAULT_TRADE_COLUMNS = [
   'trade',
   'book',
+  'source',
   'symbol',
   'side',
   'quantity',
@@ -125,6 +127,11 @@ export const DEFAULT_TRADE_COLUMNS = [
   'pnl',
   'valuation',
 ]
+
+export const TRADE_SOURCE_LABELS = {
+  TRADING_TICKET: 'Ticket',
+  STRATEGY_SERVICE: 'Strategy',
+}
 
 export const DEFAULT_TRADE_SORT = { column: 'pnl', direction: 'desc' }
 

@@ -12,17 +12,20 @@ import {
   pairIdOf,
   paramsLabel,
   quoteTimeLabel,
+  reasonLabel,
   typeLabel,
   warmupLabel,
 } from '../../domain/strategies.js'
-import { STATE_LEVELS, STRATEGY_COLUMNS } from '../../config/strategies.js'
+import { PAUSED, STATE_LEVELS, STRATEGY_COLUMNS } from '../../config/strategies.js'
 import Panel from '../../components/Panel.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
 import LoadingSkeleton from '../../components/LoadingSkeleton.jsx'
 import DataTable from '../../components/tables/DataTable.jsx'
 import StatusPill from '../../components/status/StatusPill.jsx'
 import ConfirmPanel from '../../components/panel/ConfirmPanel.jsx'
+import ModeBadge from '../../components/strategies/ModeBadge.jsx'
 import NewStrategyPanel from '../../components/strategies/NewStrategyPanel.jsx'
+import EditParamsPanel from '../../components/strategies/EditParamsPanel.jsx'
 import StrategyScreen from './StrategyScreen.jsx'
 import { PANEL_ID, usePanelCoordinator } from '../../layout/panelContext.js'
 
@@ -35,6 +38,8 @@ function renderCell(column, strategy) {
           <span>{paramsLabel(strategy.params)}</span>
         </a>
       )
+    case 'mode':
+      return <ModeBadge mode={strategy.execution_mode} paused={strategy.status === PAUSED} />
     case 'market':
       return marketLabel(strategy)
     case 'bar':
@@ -42,7 +47,7 @@ function renderCell(column, strategy) {
     case 'state':
       return <StatusPill level={STATE_LEVELS[strategy.state] ?? 'unknown'} label={strategy.state} compact />
     case 'reason':
-      return strategy.reason ?? '—'
+      return reasonLabel(strategy.reason)
     case 'warmup':
       return warmupLabel(strategy.warmup)
     case 'lastClose':
@@ -67,6 +72,9 @@ function presetOf(strategy) {
     params: strategy.params,
     pairId: pairIdOf(strategy.market_data_provider, strategy.symbol),
     interval: strategy.bar_interval_seconds,
+    mode: strategy.execution_mode,
+    bookId: strategy.book_id ?? '',
+    quantity: strategy.quantity ?? '',
   }
 }
 
@@ -165,6 +173,8 @@ export default function Strategies({ subpath }) {
         <StrategyScreen
           key={strategyId}
           strategyId={strategyId}
+          books={formData.books}
+          onEdit={(strategy, onSaved) => open({ type: 'edit', strategy, onSaved })}
           onDuplicate={(strategy) => open({ type: 'create', preset: presetOf(strategy) })}
           onDelete={(strategy) => open({ type: 'delete', strategy })}
         />
@@ -179,6 +189,19 @@ export default function Strategies({ subpath }) {
             strategies.refetch()
             close()
             openStrategy(created.strategy_id)
+          }}
+          onClose={close}
+        />
+      )}
+      {panel?.type === 'edit' && (
+        <EditParamsPanel
+          strategy={panel.strategy}
+          catalog={formData.catalog}
+          catalogError={formData.error}
+          onSaved={(saved) => {
+            panel.onSaved(saved)
+            strategies.refetch()
+            close()
           }}
           onClose={close}
         />

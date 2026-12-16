@@ -7,10 +7,12 @@ import Valuations from '../views/Valuations/Valuations.jsx'
 import Books from '../views/Books/Books.jsx'
 import Trades from '../views/Trades/Trades.jsx'
 import Strategies from '../views/Strategies/Strategies.jsx'
+import Signals from '../views/Signals/Signals.jsx'
 
 export const ROUTES = [
   { path: '', label: 'System Overview', subtitle: 'service health, streams & errors', group: 'SYSTEM', component: SystemOverview },
   { path: 'trade-actions', label: 'Trade Actions', subtitle: 'opened, closed, moved & rejected actions', group: 'SYSTEM', component: TradeActions },
+  { path: 'signals', label: 'Signals', subtitle: 'signal latency, strategy counters & live signals', group: 'SYSTEM', component: Signals },
   { path: 'logs', label: 'Logs', subtitle: 'central log stream — live tail across services', group: 'SYSTEM', component: Logs },
 
   { path: 'business-overview', label: 'Business Overview', subtitle: 'top-level PnL, book risk & valuation freshness', group: 'TRADING', component: BusinessOverview },

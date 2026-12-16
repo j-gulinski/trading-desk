@@ -3,7 +3,8 @@
 Every request gets a request id, bound into the structlog context while it runs and echoed in
 the X-Request-ID response header. Latency is measured until the response starts (routing,
 handler and error rendering), so a streamed body is never timed. Probe paths and event
-streams stay out of the counters and the latency buffer.
+streams stay out of the counters and the latency buffer. A service can add named sections of
+its own to the /metrics body.
 """
 
 import math
@@ -32,6 +33,7 @@ _samples = deque(maxlen=SAMPLE_LIMIT)  # (monotonic end, duration in ms), oldest
 _counts = {"total": 0, "server_errors": 0, "client_errors": 0}
 _started = time.monotonic()
 _service_name = None
+_sections = {}
 
 
 def record(status, duration_ms, finished_at):
@@ -44,29 +46,43 @@ def record(status, duration_ms, finished_at):
             _counts["client_errors"] += 1
 
 
-def _nearest_rank(ordered, fraction):
-    return ordered[max(0, math.ceil(fraction * len(ordered)) - 1)]
+def add_section(name, section):
+    """section() -> dict, added to every /metrics body under `name`."""
+    with _lock:
+        _sections[name] = section
+
+
+def percentiles(values):
+    """p50, p95, p99 (nearest rank) and max of `values`, rounded to 2 decimals; None when empty."""
+    ordered = sorted(values)
+    summary = {}
+    for name, fraction in PERCENTILES:
+        rank = max(0, math.ceil(fraction * len(ordered)) - 1)
+        summary[name] = round(ordered[rank], 2) if ordered else None
+    summary["max"] = round(ordered[-1], 2) if ordered else None
+    return summary
 
 
 def snapshot(now=None):
-    """The /metrics body: counters since start and percentiles over the last WINDOW_SECONDS."""
+    """The /metrics body: counters since start and percentiles over the last WINDOW_SECONDS,
+    then the service's own sections."""
     now = time.monotonic() if now is None else now
     with _lock:
         while _samples and now - _samples[0][0] > WINDOW_SECONDS:
             _samples.popleft()
         durations = [duration for _, duration in _samples]
         counts = dict(_counts)
-    durations.sort()
-    latency = {"window_seconds": WINDOW_SECONDS, "samples": len(durations)}
-    for name, fraction in PERCENTILES:
-        latency[name] = round(_nearest_rank(durations, fraction), 2) if durations else None
-    latency["max"] = round(durations[-1], 2) if durations else None
-    return {
+        sections = dict(_sections)
+    body = {
         "service": _service_name,
         "uptime_seconds": round(now - _started, 1),
         "requests": counts,
-        "latency_ms": latency,
+        "latency_ms": {"window_seconds": WINDOW_SECONDS, "samples": len(durations),
+                       **percentiles(durations)},
     }
+    for name, section in sections.items():
+        body[name] = section()
+    return body
 
 
 def _request_id(environ):

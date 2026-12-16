@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="361" viewBox="0 0 800 361" role="img" aria-labelledby="title desc">
+  <title id="title">React · from gateway to screens</title>
+  <desc id="desc">HTTP reads and SSE updates reach React through one gateway. The browser shares feeds and pairs order acknowledgements with committed outcomes.</desc>
+  <defs>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+      <path d="M0 1 L9.5 5 L0 9 Z" fill="#1d2327"/>
+    </marker>
+    <style>
+      text { font-family: Arial, sans-serif; font-size: 15px; fill: #1d2327; text-anchor: middle; }
+      .name { font-weight: 700; font-size: 16px; }
+      .note, .label { font-size: 14px; fill: #505d64; }
+      .box rect { stroke: #1d2327; stroke-width: 1.4; fill: white; }
+      .external rect { fill: #efede7; }
+      .core rect { stroke-width: 2.4; }
+      .flow { fill: none; stroke: #1d2327; stroke-linejoin: round; stroke-width: 1.4; marker-end: url(#arrow); }
+      .label { stroke: white; stroke-width: 4; paint-order: stroke; stroke-linejoin: round; }
+      .frame { fill: none; stroke: #9aa3a8; stroke-width: 1.2; stroke-dasharray: 5 5; }
+    </style>
+  </defs>
+  <rect width="800" height="361" rx="12" fill="white"/>
+  <rect class="frame" x="278" y="10" width="514" height="341" rx="14"/>
+  <text class="name" x="535.0" y="34">React</text>
+  <g class="box external">
+    <rect x="13" y="157" width="194" height="60" rx="8"/>
+  <text class="name" x="110" y="184">nginx gateway</text>
+  <text class="note" x="110" y="204">one local origin</text>
+  </g>
+  <g class="box">
+    <rect x="303" y="54" width="194" height="60" rx="8"/>
+  <text class="name" x="400" y="81">HTTP client</text>
+  <text class="note" x="400" y="101">snapshots and polling</text>
+  </g>
+  <g class="box core">
+    <rect x="303" y="157" width="194" height="60" rx="8"/>
+  <text class="name" x="400" y="184">Shared feeds</text>
+  <text class="note" x="400" y="204">market, values, signals</text>
+  </g>
+  <g class="box">
+    <rect x="303" y="264" width="194" height="60" rx="8"/>
+  <text class="name" x="400" y="291">Order tracking</text>
+  <text class="note" x="400" y="311">one request ID</text>
+  </g>
+  <g class="box">
+    <rect x="593" y="54" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="81">Lists and charts</text>
+  <text class="note" x="690" y="101">bars, books and trades</text>
+  </g>
+  <g class="box">
+    <rect x="593" y="157" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="184">Live views</text>
+  <text class="note" x="690" y="204">prices, P&amp;L and signals</text>
+  </g>
+  <g class="box">
+    <rect x="593" y="264" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="291">Trade ticket</text>
+  <text class="note" x="690" y="311">pending or final result</text>
+  </g>
+  <path class="flow" d="M110 157 V84 H303"/>
+  <text class="label" x="209" y="74">HTTP responses</text>
+  <path class="flow" d="M110 217 V294 H303"/>
+  <text class="label" x="204" y="284">status and events</text>
+  <path class="flow" d="M207 187 H303"/>
+  <text class="label" x="255" y="178">SSE</text>
+  <path class="flow" d="M497 187 H593"/>
+  <text class="label" x="545" y="178">updates</text>
+  <path class="flow" d="M497 84 H593"/>
+  <text class="label" x="545" y="74">refresh</text>
+  <path class="flow" d="M497 294 H593"/>
+  <text class="label" x="545" y="284">outcome</text>
+  <path class="flow" d="M400 114 V157"/>
+  <text class="label" x="451" y="141">seed data</text>
+</svg>

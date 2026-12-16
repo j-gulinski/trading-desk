@@ -9,16 +9,33 @@ This file contains agent instructions, not a second project guide.
 
 ## Documentation
 
-README.md and docs/ describe the project as it is now, for a developer new to it:
+Write in English for a developer opening the project for the first time. Give each topic
+one home and link to it from elsewhere. Keep diagrams with the flow they explain.
 
-- README.md: what the desk is, how to run it, its services and how data flows between them.
-- docs/architecture.md: significant design decisions and why they were made.
-- docs/api.md: the HTTP and stream contract.
-- docs/data-model.md: the Mermaid schema, consistent with the ORM, and the migrations.
+- `README.md` introduces the desk, local setup and the flow across services. Keep the
+  system map here. Link to service guides for internal details.
+- `docs/<service>.md` explains how one service works when it needs a dedicated guide.
+  Use `docs/strategy-service.md` as the style reference.
+- `docs/architecture.md` explains significant design decisions and their trade-offs.
+- `docs/api.md` defines the HTTP and stream contracts.
+- `docs/data-model.md` covers migrations and the Mermaid schema. Keep it consistent with the ORM.
+
+### Service guides
+
+- Open with what the service does and who owns its state. Use a diagram when it makes
+  the flow easier to follow.
+- Trace one common operation from input to visible result. Use numbered steps for
+  sequences, short bullets for responsibilities and small tables for rules or states.
+- Name the components a reader will encounter in the code. Explain why a choice matters
+  with one concrete example, such as two strategies sharing a bar.
+- Include persistence, recovery and UI updates where they affect the outcome. Keep rare
+  failures, implementation details and endpoint lists out of the main flow.
+- Check the description against the code, render diagrams and verify relative links.
+  Label any explicitly requested extensions as proposals.
 
 Update the affected page in the same slice as the behavior or setup change. Do not write change
 history, assignment references, deviation notes, phase reports, roadmaps, workshop plans or
-collections of scenario files; report how a change meets an assignment to the owner instead.
+collections of scenario files. Report how a change meets an assignment to the owner instead.
 
 ## Code
 

@@ -166,6 +166,9 @@ class TwelveDataFeed(SymbolQuoteFeed):
             self._closes[entry.symbol] = closes
         return stamped
 
+    def minute_bars(self, entry, payload, received_at):
+        return normalize_bars(entry.symbol, entry.asset_class, entry.currency, 60, payload, received_at)
+
     def _carried_from_history(self, entry, first_bar, zone):
         """The previous trading day's last stored close, before this feed has seen a day change.
 

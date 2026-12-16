@@ -1,9 +1,11 @@
+import itertools
+
 import pandas as pd
 import pytest
 from hypothesis import given, strategies as st
 
 import reference
-from strategy_service.engine.replay import replay
+from strategy_service.engine.replay import replay, replay_summary
 from strategy_service.strategies import catalog, create_strategy
 from strategy_service.strategies.base import WARMUP_COMPLETE
 
@@ -53,6 +55,20 @@ def test_prefix_warmup_and_determinism(prices, split):
         ready_from = strategy.required_bars - 1
         assert states[:ready_from] == ["WAIT"] * ready_from
         assert set(states[ready_from:]) <= {"FLAT", "LONG"}
+
+
+def test_replay_summary_fields_and_refused_prices(trend_series):
+    prices = trend_series().tolist()
+    summary = replay_summary(create_strategy("ema_crossover"), prices)
+    states = replay("ema_crossover", prices)
+    assert summary["states"] == states
+    assert summary["changes"] == len(list(itertools.groupby(["WAIT", *states]))) - 1 > 0
+    assert summary["ready_from"] == create_strategy("ema_crossover").required_bars - 1
+    assert type(summary["elapsed_us"]) is int and summary["elapsed_us"] >= 0
+    assert replay_summary(create_strategy("ema_crossover"), prices[:10])["ready_from"] is None
+    for refused in ([], "1", [1.0, float("nan")], [1.0, 0], [1.0, -2.5], [True], ["1"], [10**400]):
+        with pytest.raises(ValueError):
+            replay_summary(create_strategy("ema_crossover"), refused)
 
 
 def reference_conditions(name, price):

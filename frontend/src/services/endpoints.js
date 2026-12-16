@@ -68,5 +68,8 @@ export const endpoints = {
     bars: (strategyId) => `/api/strategy/strategies/${encodeURIComponent(strategyId)}/bars`,
     state: (strategyId) => `/api/strategy/strategies/${encodeURIComponent(strategyId)}/state`,
     preview: '/api/strategy/strategies/preview',
+    signals: (params) => withQuery('/api/strategy/signals', params),
+    signalsStream: '/api/strategy/signals/stream',
+    metrics: '/api/strategy/metrics',
   },
 }

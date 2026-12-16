@@ -1,36 +1,39 @@
 # WSGI and ASGI experiment
 
-**The desk kept Bottle and switched from wsgiref to Gunicorn.** The final comparison
-found that both stacks met the target loads. FastAPI used less CPU for market data and
-valuation delivery, and 41% more per order. The [architecture guide](../docs/architecture.md#wsgi-and-asgi)
-explains the decision and what the current queue changes.
+**The desk uses Bottle with Gunicorn.** Both stacks met the three target loads.
+FastAPI saved about 0.2 CPU cores across market data and valuation delivery, while
+order processing cost more CPU. The savings did not justify maintaining two frameworks.
 
-[Decision criteria](../docs/decision_criteria.md) · [Original report](../docs/report.md) · [PDF](../docs/report.pdf) · [Final measurements](results/core/summary.md)
+## What changed with Gunicorn
 
-## Experiment history
+In the [original desk test](../docs/report.md), Market Data served HTTP requests
+alongside 200 open price streams. Switching from `wsgiref` to Gunicorn raised throughput
+from 1,121 to 6,393 requests/s and reduced p95 from 12.7 to 2.4 ms. Each configuration
+ran once. The threaded server used 10–13 MB more memory per container.
 
-The September 2026 experiment compared a Books sample first, then tested the three
-workloads that mattered to the desk. The commits below preserve the order of the work.
+## Target loads
 
-| Stage | What changed | Evidence |
-|---|---|---|
-| 23–24 September | Defined four migration criteria, then measured HTTP overhead, I/O, CPU, database writes and open streams. FastAPI missed the CPU latency criterion. | [Criteria and samples](https://github.com/j-gulinski/trading-desk/commit/174eb351700b3fec30dff70c421b1ac1e7980609) · [First measurements](https://github.com/j-gulinski/trading-desk/commit/0ceaedf2f22719947b4be1473afb4cd571d50f79) · [Results](results/summary.md) |
-| 24–29 September | Compared wsgiref with 256 Gunicorn threads and asynchronous FastAPI. The larger thread pool handled open streams, so all six services moved to Gunicorn. | [Thread comparison](results/threads-check/summary.md) · [Server change](https://github.com/j-gulinski/trading-desk/commit/f92c4d3213623e8fa3a7d6eab6b060f71025aecd) |
-| 29 September | Set targets for core flows, tested provider clients and finalized the rule for comparing CPU costs before recording the measurements. | [Initial criteria](https://github.com/j-gulinski/trading-desk/commit/5eb1c6c7c88d787bd4ac72ea9c47e5236817a4fc) · [Runner and samples](https://github.com/j-gulinski/trading-desk/commit/b0ea4f4eae2b74b05092f44e6f97366a62fd1897) · [Final criteria](https://github.com/j-gulinski/trading-desk/blob/34fc62cfb8447c2cea18370df23bb09ca0a8fe78/docs/decision_criteria.md#part-2-the-desks-core-flows) |
-| 30 September–1 October | Recorded 54 measurements and published the decision, risks and results. | [Raw data commit](https://github.com/j-gulinski/trading-desk/commit/df7b4eab74d4be1c4c83a8049b91822559cc2978) · [Published code and report](https://github.com/j-gulinski/trading-desk/tree/11865e6e91dc5e1b820ecc4a9a83d56a0d8ad2bb) |
+| Workload | Bottle + Gunicorn | FastAPI + Uvicorn | CPU per operation on FastAPI |
+| --- | ---: | ---: | ---: |
+| [10,000 symbols every 5 s](results/core/market_data.jsonl) · quote age p95 | 4.76 s | 4.76 s | −33% |
+| [50 concurrent orders](results/core/orders.jsonl) · transaction p95 | 85.0 ms | 96.8 ms | +41% |
+| [200 subscribers](results/core/valuation_stream.jsonl) · delivery p95 | 6.52 ms | 6.74 ms | −50% |
 
-## Read the final measurements
+- **Market Data** — both completed 100% of scheduled refreshes. The table shows the worst one-second sample of p95 age.
+- **Orders** — at 200 concurrent requests, Gunicorn reached 147 ms and FastAPI reached 617 ms against a 500 ms budget.
+- **Streams** — each subscriber received 50 valuations per second. Five sampled latency and all counted updates.
 
-[Gunicorn](core_sample/wsgi_app.py) and [Uvicorn](core_sample/asgi_app.py) ran the
-[same workloads](core_sample/core.py) at three loads each, with three repetitions per
-server and load. Each line in a data file contains one run, its load, server, result
-and CPU samples. [Analysis](analyze_core.py) computes the medians and ranges.
+## What was measured
 
-| Raw data | What to check at the target load |
-|---|---|
-| [Market data](results/core/market_data.jsonl) | For 10,000 symbols refreshed every 5 s, the worst one-second sample of p95 quote age was 4.76 s on both stacks. Completed refreshes divided by scheduled refreshes can exceed 100% in short runs when requests cross the warm-up boundary. |
-| [Orders](results/core/orders.jsonl) | With 50 concurrent requests, transaction p95 was 85.0 ms on Gunicorn and 96.8 ms on FastAPI. The transaction inserts an order and updates its position. |
-| [Valuation streams](results/core/valuation_stream.jsonl) | With 200 subscribers, delivery p95 was 6.52 ms and 6.74 ms respectively. Five subscribers measured latency and all counted updates. |
+Both servers ran the [same three workloads](core_sample/core.py) at three loads each.
+The [analysis](analyze_core.py) reports medians and ranges from three runs per combination,
+54 runs in total. The CPU column compares cost per operation with Gunicorn.
+
+These are isolated measurements of the published samples. The order benchmark inserts
+an order and updates a position in one transaction. The [current desk](../docs/architecture.md#commands-and-committed-outcomes)
+also queues requests and values trades separately.
+
+[Criteria](../docs/decision_criteria.md) · [Measurements and ranges](results/core/summary.md) · [Report](../docs/report.md) · [PDF](../docs/report.pdf)
 
 [Latency](results/core/charts/latency.png) · [Throughput](results/core/charts/throughput.png) · [CPU per operation](results/core/charts/cpu.png)
 
@@ -70,3 +73,9 @@ RUNS=1 RESULTS=results/threads-check \
   STREAM_VARIANTS="bottle-wsgiref bottle-threads-256 fastapi-async" \
   benchmark/run_benchmark.sh
 ```
+
+## Experiment history
+
+- [HTTP, database and stream samples](results/summary.md)
+- [Thread pool comparison](results/threads-check/summary.md)
+- [Published benchmark revision](https://github.com/j-gulinski/trading-desk/tree/11865e6e91dc5e1b820ecc4a9a83d56a0d8ad2bb)

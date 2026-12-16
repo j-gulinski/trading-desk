@@ -40,19 +40,31 @@ def get_state():
     return current
 
 
-def classify(health_status, p95_ms, threshold_ms):
+def classify(health_status, p95_ms, threshold_ms, signal_p95_ms=None, signal_threshold_ms=None):
     """Returns (status, reason): a target not UP keeps its health status; an UP target whose
-    p95 latency is above the threshold is DEGRADED."""
+    HTTP p95 or signal p95 is above its threshold is DEGRADED, and the reason names each one
+    above."""
     if health_status != "UP":
         return health_status, None
+    reasons = []
     if p95_ms is not None and p95_ms > threshold_ms:
-        return "DEGRADED", f"p95 {p95_ms:g} ms above {threshold_ms:g} ms"
+        reasons.append(f"p95 {p95_ms:g} ms above {threshold_ms:g} ms")
+    if signal_p95_ms is not None and signal_p95_ms > signal_threshold_ms:
+        reasons.append(f"signal p95 {signal_p95_ms:g} ms above {signal_threshold_ms:g} ms")
+    if reasons:
+        return "DEGRADED", "; ".join(reasons)
     return "UP", None
 
 
-def _status_entry(health_status, error, p95_ms, metrics_error=None):
-    status, reason = classify(health_status, p95_ms, settings.degraded_p95_ms)
+def _status_entry(health_status, error, p95_ms, metrics_error=None, signals=None):
+    """`signals` is None for a target whose /metrics has no signals section, else its
+    `signal_p95_ms` and `stream`, which the entry carries."""
+    signal_p95_ms = None if signals is None else signals["signal_p95_ms"]
+    status, reason = classify(health_status, p95_ms, settings.degraded_p95_ms,
+                              signal_p95_ms, settings.degraded_signal_p95_ms)
     entry = {"status": status, "p95_ms": p95_ms}
+    if signals is not None:
+        entry.update(signals)
     if error is not None:
         entry["error"] = error
     if reason is not None:
@@ -85,26 +97,43 @@ def _service_status(url):
     return status, None if status == "UP" else f"status {status}"
 
 
-def _p95_ms(url):
+def _number(name, value):
+    if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
+        raise ValueError(f"{name} {value!r} is not a number")
+    return value
+
+
+def _object(name, value):
+    if value is not None and not isinstance(value, dict):
+        raise ValueError(f"{name} {value!r} is not an object")
+    return value or {}
+
+
+def _metrics(url):
+    """(HTTP p95 in ms, None or the signals section's `signal_p95_ms` and `stream`)."""
     with urllib.request.urlopen(url, timeout=3) as response:
-        p95 = ((_json_body(response) or {}).get("latency_ms") or {}).get("p95")
-    if p95 is not None and (isinstance(p95, bool) or not isinstance(p95, (int, float))):
-        raise ValueError(f"p95 {p95!r} is not a number")
-    return p95
+        body = _json_body(response) or {}
+    p95_ms = _number("p95", _object("latency_ms", body.get("latency_ms")).get("p95"))
+    if body.get("signals") is None:
+        return p95_ms, None
+    section = _object("signals", body["signals"])
+    signal_p95_us = _number("signal p95", _object("latency_us", section.get("latency_us")).get("p95"))
+    signal_p95_ms = None if signal_p95_us is None else round(signal_p95_us / 1000, 3)
+    return p95_ms, {"signal_p95_ms": signal_p95_ms, "stream": section.get("stream")}
 
 
 def _check_service(base_url):
-    """A failed /metrics read leaves an UP service UP without p95."""
+    """A failed /metrics read leaves an UP service UP without p95 and signal fields."""
     started = time.monotonic()
     status, error = _service_status(base_url + "/health")
     response_time_ms = int((time.monotonic() - started) * 1000)
-    p95_ms, metrics_error = None, None
+    p95_ms, signals, metrics_error = None, None, None
     if status == "UP":
         try:
-            p95_ms = _p95_ms(base_url + "/metrics")
+            p95_ms, signals = _metrics(base_url + "/metrics")
         except (OSError, ValueError, HTTPException) as exc:
             metrics_error = f"{type(exc).__name__}: {exc}"
-    entry = _status_entry(status, error, p95_ms, metrics_error)
+    entry = _status_entry(status, error, p95_ms, metrics_error, signals)
     return {**entry, "response_time_ms": response_time_ms}
 
 

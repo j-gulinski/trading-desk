@@ -1,17 +1,15 @@
-import queue
-from concurrent.futures import Future
+from dataclasses import asdict
 from datetime import timedelta
 
 import pytest
 
 import reference
 from strategy_service.engine.chart import SinceStart, replay_history, simulate
-from strategy_service.engine.messages import Create, HistoryLoaded
-from strategy_service.engine.runner import Runner
+from strategy_service.engine.messages import HistoryLoaded
 from strategy_service.engine.series import SeriesKey
-from strategy_service.market.bars import ProviderBar
+from strategy_service.market.bars import HISTORY, BarBuilder, ProviderBar
 from strategy_service.strategies import create_strategy
-from test_runner import T0, WARMUP_BARS, minute_quotes
+from test_runner import T0, WARMUP_BARS, create, make_runner, minute_quotes, observed
 
 
 def entries(states_and_closes):
@@ -20,6 +18,20 @@ def entries(states_and_closes):
          "close": close, "state": state, "reason": f"R{i}"}
         for i, (state, close) in enumerate(states_and_closes)
     ]
+
+
+def replayed_open_bar(key, observations):
+    builder = BarBuilder(key.interval_seconds)
+    for observation in observations:
+        builder.add(observation, HISTORY)
+    return None if builder.open_bar is None else asdict(builder.open_bar)
+
+
+def open_bar_prices(bar):
+    """A provider bar closes on arrival, so a bar series has no open bar."""
+    if bar is None:
+        return None
+    return tuple(bar[name] for name in ("bar_time", "open", "high", "low", "close", "quotes"))
 
 
 def minute_bars(prices):
@@ -82,24 +94,23 @@ def test_long_carried_from_history_opens_no_position_until_the_next_change():
     assert summary["bars"] == 6 and summary["buy_and_hold_return"] == pytest.approx(105 / 100 - 1)
 
 
-@pytest.mark.parametrize("kind", ["QUOTES", "BARS"])
-@pytest.mark.parametrize("split", [0, 120, 249])
-def test_history_split_in_two_loads_matches_one_replay(kind, split):
-    """Warming up on part of the history and taking the rest later gives the states of one
-    replay; fewer bars than the series keeps, so both see the same bars."""
+@pytest.mark.parametrize(("kind", "interval"), [("QUOTES", 60), ("QUOTES", 300), ("BARS", 60)])
+def test_history_then_stream_matches_one_replay(kind, interval):
+    """For every split, warming up on the first observations and taking the rest from the stream
+    gives the states of one replay, also when the split falls inside a bar; fewer bars than the
+    series keeps, so both see the same bars."""
     prices = reference.simulate_trend(250, 7).tolist()
     observations = minute_quotes(prices) if kind == "QUOTES" else minute_bars(prices)
-    key = SeriesKey("FINNHUB" if kind == "QUOTES" else "TWELVE_DATA", "AAPL", 60)
-    requests = []
-    runner = Runner(queue.Queue(), WARMUP_BARS, lambda *request, **_: requests.append(request))
-    reply = Future()
-    runner.process(Create(create_strategy("rsi_reversion", None), "rsi_reversion", {}, key, kind, "EQUITY", reply))
-    strategy_id = reply.result(timeout=0)
-    runner.process(HistoryLoaded(key, requests[-1][1], observations[:split], None))
-    runner.process(HistoryLoaded(key, requests[-1][1], observations, None))
-
+    key = SeriesKey("FINNHUB" if kind == "QUOTES" else "TWELVE_DATA", "AAPL", interval)
     replayed = replay_history(create_strategy("rsi_reversion", None), key, observations, WARMUP_BARS)
-    held = runner.snapshot[strategy_id].bars
-    assert [(bar["bar_time"], bar["state"]) for bar in held] == [(bar["bar_time"], bar["state"]) for bar in replayed]
-    # a provider bar is closed on arrival, so the last minute is in the series
-    assert held[-1]["close"] == (prices[-2] if kind == "QUOTES" else prices[-1])
+    expected = [(bar["bar_time"], bar["state"]) for bar in replayed]
+    expected_open = open_bar_prices(replayed_open_bar(key, observations))
+    for split in range(len(observations) + 1):
+        runner, requests = make_runner()
+        strategy_id = create(runner, "rsi_reversion", key=key, kind=kind)
+        runner.process(HistoryLoaded(key, requests[-1][1], observations[:split]))
+        for observation in observations[split:]:
+            runner.process(observed(observation, key))
+        view = runner.snapshot[strategy_id]
+        assert [(bar["bar_time"], bar["state"]) for bar in view.bars] == expected, split
+        assert open_bar_prices(view.open_bar) == expected_open, split

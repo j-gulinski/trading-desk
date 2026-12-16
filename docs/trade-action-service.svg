@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="358" viewBox="0 0 800 358" role="img" aria-labelledby="title desc">
+  <title id="title">Trade Action · from command to committed event</title>
+  <desc id="desc">The order queue accepts a request for one worker. The trade decision, audit and event commit together before the relay publishes them.</desc>
+  <defs>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+      <path d="M0 1 L9.5 5 L0 9 Z" fill="#1d2327"/>
+    </marker>
+    <style>
+      text { font-family: Arial, sans-serif; font-size: 15px; fill: #1d2327; text-anchor: middle; }
+      .name { font-weight: 700; font-size: 16px; }
+      .note, .label { font-size: 14px; fill: #505d64; }
+      .box rect { stroke: #1d2327; stroke-width: 1.4; fill: white; }
+      .external rect { fill: #efede7; }
+      .core rect { stroke-width: 2.4; }
+      .flow { fill: none; stroke: #1d2327; stroke-linejoin: round; stroke-width: 1.4; marker-end: url(#arrow); }
+      .label { stroke: white; stroke-width: 4; paint-order: stroke; stroke-linejoin: round; }
+      .frame { fill: none; stroke: #9aa3a8; stroke-width: 1.2; stroke-dasharray: 5 5; }
+    </style>
+  </defs>
+  <rect width="800" height="358" rx="12" fill="white"/>
+  <rect class="frame" x="281" y="12" width="510" height="334" rx="14"/>
+  <text class="name" x="536.0" y="36">Trade Action</text>
+  <g class="box external">
+    <rect x="13" y="56" width="194" height="60" rx="8"/>
+  <text class="name" x="110" y="83">Order source</text>
+  <text class="note" x="110" y="103">Ticket or LIVE strategy</text>
+  </g>
+  <g class="box">
+    <rect x="303" y="56" width="194" height="60" rx="8"/>
+  <text class="name" x="400" y="83">HTTP API</text>
+  <text class="note" x="400" y="103">check request and key</text>
+  </g>
+  <g class="box">
+    <rect x="593" y="56" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="83">Order queue</text>
+  <text class="note" x="690" y="103">pending in memory</text>
+  </g>
+  <g class="box core">
+    <rect x="593" y="147" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="174">FIFO worker</text>
+  <text class="note" x="690" y="194">validate and decide</text>
+  </g>
+  <g class="box">
+    <rect x="303" y="147" width="194" height="60" rx="8"/>
+  <text class="name" x="400" y="174">Transaction</text>
+  <text class="note" x="400" y="194">trade, audit and event</text>
+  </g>
+  <g class="box external">
+    <rect x="13" y="167" width="194" height="60" rx="8"/>
+  <text class="name" x="110" y="194">PostgreSQL</text>
+  <text class="note" x="110" y="214">committed outcomes</text>
+  </g>
+  <g class="box">
+    <rect x="593" y="274" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="301">Event relay</text>
+  <text class="note" x="690" y="321">read in event ID order</text>
+  </g>
+  <g class="box external">
+    <rect x="13" y="274" width="194" height="60" rx="8"/>
+  <text class="name" x="110" y="301">Subscribers</text>
+  <text class="note" x="110" y="321">Pricing and browser</text>
+  </g>
+  <path class="flow" d="M207 86 H303"/>
+  <text class="label" x="255" y="77">POST</text>
+  <path class="flow" d="M497 86 H593"/>
+  <text class="label" x="545" y="77">enqueue</text>
+  <path class="flow" d="M335 116 V137 H110 V116"/>
+  <text class="label" x="222" y="128">202 received</text>
+  <path class="flow" d="M690 116 V147"/>
+  <path class="flow" d="M593 177 H497"/>
+  <text class="label" x="545" y="166">decision</text>
+  <path class="flow" d="M303 187 H207"/>
+  <text class="label" x="255" y="178">commit</text>
+  <path class="flow" d="M207 209 H252 V249 H690 V274"/>
+  <text class="label" x="445" y="240">events</text>
+  <path class="flow" d="M593 304 H207"/>
+  <text class="label" x="400" y="293">trade stream · SSE</text>
+</svg>

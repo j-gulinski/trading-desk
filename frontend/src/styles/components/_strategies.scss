@@ -102,18 +102,11 @@
   h1 {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
     gap: var(--sp-1) var(--sp-3);
     margin: 0;
     font-size: 22px;
     font-weight: 650;
-
-    span {
-      color: var(--text-secondary);
-      font-family: var(--font-mono);
-      font-size: 13px;
-      font-weight: 500;
-    }
   }
   p {
     margin: var(--sp-1) 0 0;
@@ -123,8 +116,16 @@
   }
 }
 
+.strategy-head__market {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+}
+
 .strategy-head__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--sp-2);
 }
 
@@ -139,12 +140,17 @@
   font-size: 12px;
   cursor: pointer;
 
-  &:hover {
+  &:hover:not(:disabled) {
     background: var(--bg-panel-hover);
   }
   &:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+  &:disabled {
+    cursor: default;
+    color: var(--text-muted);
+    opacity: 0.65;
   }
 }
 .strategy-action--danger {
@@ -187,17 +193,32 @@
   font-size: 12px;
 }
 
-.strategy-columns {
+.strategy-grid {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-3);
-  align-items: start;
+}
+.strategy-grid__wide {
+  grid-column: 1 / -1;
 }
 
 @container page (max-width: 900px) {
-  .strategy-columns {
+  .strategy-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.strategy-mode,
+.strategy-change {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  white-space: nowrap;
+}
+
+.strategy-change__arrow {
+  color: var(--text-muted);
+  font-size: 11px;
 }
 
 .strategy-facts {
@@ -290,13 +311,6 @@
   width: 0;
   height: 10px;
   border-left: 1px dashed var(--accent);
-}
-
-.strategy-tables {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--sp-3);
-  min-width: 0;
 }
 
 .strategy-chart-wrap {
@@ -598,5 +612,45 @@
   .strategy-chart__span,
   .strategy-preview {
     transition: none;
+  }
+}
+
+// Signals screen
+
+.signals-screen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+// The live table takes the viewport below the top bar and the one-row metrics (about 340 px at
+// desktop widths); the page scrolls only when the metrics wrap or the window is short.
+.signals-screen__live .data-table-wrap--scroll {
+  max-height: max(320px, calc(100dvh - 340px));
+}
+
+.signals-metrics-panel .panel__body {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+}
+
+.signals-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  background: var(--border);
+
+  .stat-card {
+    flex: 1 1 160px;
+    min-width: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .stat-card__value {
+    white-space: nowrap;
+  }
+  .stat-card__value .pill {
+    font-size: 13px;
   }
 }

@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="360" viewBox="0 0 800 360" role="img" aria-labelledby="title desc">
+  <title id="title">Monitoring · service status, logs and audits</title>
+  <desc id="desc">Watchers read peers and PostgreSQL. The log collector streams recent records. Audit queries return persistent business events.</desc>
+  <defs>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+      <path d="M0 1 L9.5 5 L0 9 Z" fill="#1d2327"/>
+    </marker>
+    <style>
+      text { font-family: Arial, sans-serif; font-size: 15px; fill: #1d2327; text-anchor: middle; }
+      .name { font-weight: 700; font-size: 16px; }
+      .note, .label { font-size: 14px; fill: #505d64; }
+      .box rect { stroke: #1d2327; stroke-width: 1.4; fill: white; }
+      .external rect { fill: #efede7; }
+      .core rect { stroke-width: 2.4; }
+      .flow { fill: none; stroke: #1d2327; stroke-linejoin: round; stroke-width: 1.4; marker-end: url(#arrow); }
+      .label { stroke: white; stroke-width: 4; paint-order: stroke; stroke-linejoin: round; }
+      .frame { fill: none; stroke: #9aa3a8; stroke-width: 1.2; stroke-dasharray: 5 5; }
+    </style>
+  </defs>
+  <rect width="800" height="360" rx="12" fill="white"/>
+  <rect class="frame" x="275" y="10" width="250" height="340" rx="14"/>
+  <text class="name" x="400.0" y="34">Monitoring</text>
+  <g class="box external">
+    <rect x="13" y="54" width="194" height="60" rx="8"/>
+  <text class="name" x="110" y="81">Services and DB</text>
+  <text class="note" x="110" y="101">health and latency</text>
+  </g>
+  <g class="box core">
+    <rect x="303" y="54" width="194" height="60" rx="8"/>
+  <text class="name" x="400" y="81">Watchers</text>
+  <text class="note" x="400" y="101">status per target</text>
+  </g>
+  <g class="box external">
+    <rect x="593" y="54" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="81">System Overview</text>
+  <text class="note" x="690" y="101">health and p95</text>
+  </g>
+  <g class="box external">
+    <rect x="13" y="164" width="194" height="60" rx="8"/>
+  <text class="name" x="110" y="191">Service logs</text>
+  <text class="note" x="110" y="211">structured log files</text>
+  </g>
+  <g class="box">
+    <rect x="303" y="164" width="194" height="60" rx="8"/>
+  <text class="name" x="400" y="191">Log collector</text>
+  <text class="note" x="400" y="211">recent lines per service</text>
+  </g>
+  <g class="box external">
+    <rect x="593" y="164" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="191">Logs</text>
+  <text class="note" x="690" y="211">live tail and filters</text>
+  </g>
+  <g class="box external">
+    <rect x="13" y="274" width="194" height="60" rx="8"/>
+  <text class="name" x="110" y="301">PostgreSQL</text>
+  <text class="note" x="110" y="321">stored audit records</text>
+  </g>
+  <g class="box">
+    <rect x="303" y="274" width="194" height="60" rx="8"/>
+  <text class="name" x="400" y="301">Audit queries</text>
+  <text class="note" x="400" y="321">by event or identifier</text>
+  </g>
+  <g class="box external">
+    <rect x="593" y="274" width="194" height="60" rx="8"/>
+  <text class="name" x="690" y="301">LIVE orders</text>
+  <text class="note" x="690" y="321">strategy audit trail</text>
+  </g>
+  <path class="flow" d="M207 84 H303"/>
+  <text class="label" x="255" y="75">results</text>
+  <path class="flow" d="M497 84 H593"/>
+  <text class="label" x="545" y="75">HTTP</text>
+  <path class="flow" d="M207 194 H303"/>
+  <text class="label" x="255" y="185">tail</text>
+  <path class="flow" d="M497 194 H593"/>
+  <text class="label" x="545" y="185">SSE</text>
+  <path class="flow" d="M207 304 H303"/>
+  <text class="label" x="255" y="295">read</text>
+  <path class="flow" d="M497 304 H593"/>
+  <text class="label" x="545" y="295">HTTP</text>
+</svg>

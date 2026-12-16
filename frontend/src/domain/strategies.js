@@ -1,6 +1,8 @@
 import { providerLabel } from '../config/providers.js'
-import { OSCILLATORS, TYPE_LABELS } from '../config/strategies.js'
-import { formatClockTime, formatDateTime, formatPercent, formatUnitPrice } from './formatting.js'
+import { OSCILLATORS, REASON_LABELS, TYPE_LABELS } from '../config/strategies.js'
+import { formatAmount, formatClockTime, formatDateTime, formatNumber, formatPercent, formatUnitPrice } from './formatting.js'
+import { toNum, toTime } from './values.js'
+import { describeApiError } from './apiErrors.js'
 
 export function intervalLabel(seconds) {
   if (seconds === 0) return 'Tick'
@@ -18,15 +20,14 @@ export function intervalFor(options, chosen, fallback) {
 
 // What the strategy's market data allows right now, for one status pill.
 export function dataStateOf(strategy) {
-  const { data_status: status, data_freshness: freshness, last_error: error, warmup } = strategy
-  if (status === 'CATCHING_UP') {
+  const { data_status: status, market_closed: marketClosed, last_error: error, warmup } = strategy
+  if (status === 'LOADING') {
     return error ? { label: 'Provider error', level: 'error' } : { label: 'Loading history', level: 'degraded' }
   }
   if (!warmup.ready) return { label: `${warmup.bars_seen}/${warmup.required_bars} bars`, level: 'degraded' }
-  if (error || freshness === 'STALE') return { label: 'Stale', level: 'stale' }
-  if (freshness === 'MARKET_CLOSED') return { label: 'Market closed', level: 'closed' }
-  if (freshness === 'UNCONFIRMED') return { label: 'Awaiting bar', level: 'degraded' }
-  return { label: 'Ready', level: 'healthy' }
+  if (status === 'STALE') return { label: 'Stale', level: 'stale' }
+  if (marketClosed) return { label: 'Market closed', level: 'closed' }
+  return { label: 'Live', level: 'healthy' }
 }
 
 export function isOpen(signal) {
@@ -35,6 +36,10 @@ export function isOpen(signal) {
 
 export function typeLabel(type) {
   return TYPE_LABELS[type] ?? type
+}
+
+export function reasonLabel(reason) {
+  return reason == null ? '—' : (REASON_LABELS[reason] ?? reason)
 }
 
 export function marketLabel(strategy) {
@@ -87,7 +92,7 @@ export function paramTextsOf(entry, values) {
 }
 
 // Form text to request values; the service validates the parameters.
-export function strategyPayloadOf({ type, pair, interval, params }) {
+export function paramValuesOf(params) {
   const values = {}
   for (const [name, text] of Object.entries(params)) {
     const trimmed = text.trim()
@@ -95,13 +100,68 @@ export function strategyPayloadOf({ type, pair, interval, params }) {
     const number = Number(trimmed)
     values[name] = Number.isFinite(number) ? number : trimmed
   }
+  return values
+}
+
+export function strategyPayloadOf({ type, pair, interval, params }) {
   return {
     type,
     market_data_provider: pair.provider,
     symbol: pair.symbol,
     bar_interval_seconds: interval,
-    params: values,
+    params: paramValuesOf(params),
   }
+}
+
+// 400, 409 and 503 carry the service's reason: a bad parameter, an unwatched pair, a book or Market Data.
+export function describeStrategyRefusal(error, outcome) {
+  if ([400, 409, 503].includes(error?.status) && typeof error.body?.error === 'string') {
+    return `${outcome} — ${error.body.error}.`
+  }
+  return describeApiError(error, { service: 'Strategy service', outcome: `${outcome.toLowerCase()}.` })
+}
+
+export function executionPayloadOf({ mode, bookId, quantity }) {
+  if (mode !== 'LIVE') return { execution_mode: mode }
+  return { execution_mode: mode, book_id: bookId, quantity: quantity.trim() }
+}
+
+export function liveBooksFor(books, assetClass) {
+  return (books ?? []).filter((book) => book.isActive && book.assetClass === assetClass)
+}
+
+export function formatQuantity(quantity) {
+  const value = toNum(quantity)
+  return value == null ? '—' : formatNumber(value)
+}
+
+export function formatLatency(us) {
+  const value = toNum(us)
+  if (value == null) return '—'
+  const micros = Math.round(value)
+  return micros < 1000 ? `${micros} µs` : `${formatAmount(micros / 1000, 1)} ms`
+}
+
+function signalOrder(a, b) {
+  return (toTime(b.emitted_at) ?? 0) - (toTime(a.emitted_at) ?? 0)
+    || (toTime(b.bar_time) ?? 0) - (toTime(a.bar_time) ?? 0)
+}
+
+// Streamed and stored signals, newest first, one row per signal_id. The stored row wins: only
+// it carries the order the signal handed over.
+export function mergeSignals(streamed, stored) {
+  const byId = new Map()
+  for (const signal of streamed) byId.set(signal.signal_id, signal)
+  for (const signal of Array.isArray(stored) ? stored : []) byId.set(signal.signal_id, signal)
+  return [...byId.values()].sort(signalOrder)
+}
+
+export function openOrderIdsOf(signals) {
+  return [...new Set(
+    signals
+      .filter((signal) => signal.state === 'LONG' && signal.trade_client_request_id != null)
+      .map((signal) => signal.trade_client_request_id),
+  )].sort()
 }
 
 export function indicatorKeysOf(bars) {
