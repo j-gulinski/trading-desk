@@ -1,12 +1,13 @@
 [project]
 name = "strategy-service"
 version = "0.1.0"
-description = "Strategy service: bar series, incremental indicators and strategy states"
+description = "Strategy service: bar series, incremental indicators, strategy states and signals"
 requires-python = ">=3.14"
 dependencies = [
     "desk-domain",
     "desk-runtime",
     "bottle",
+    "SQLAlchemy",
 ]
 
 [project.scripts]

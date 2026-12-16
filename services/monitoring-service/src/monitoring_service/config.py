@@ -27,6 +27,7 @@ class Settings:
     runtime: RuntimeSettings
     targets: dict
     degraded_p95_ms: float
+    degraded_signal_p95_ms: float
 
 
 def load_settings(environ=os.environ):
@@ -35,6 +36,7 @@ def load_settings(environ=os.environ):
         runtime=read_runtime_settings(env, "monitoring-service", 8003),
         targets={name: service_url(env, name, port) for name, port in MONITORED_SERVICES},
         degraded_p95_ms=env.number("DEGRADED_P95_MS", 1000.0, minimum=0),
+        degraded_signal_p95_ms=env.number("DEGRADED_SIGNAL_P95_MS", 10.0, minimum=0),
     )
     env.finish()
     return loaded

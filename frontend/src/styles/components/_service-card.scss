@@ -88,3 +88,25 @@
     font-size: 11px;
   }
 }
+
+.service-card__extra {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  color: var(--text-muted);
+  font-size: 10px;
+
+  strong {
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 600;
+  }
+}
+.service-card__stream {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}

@@ -7,7 +7,8 @@ when you need to trace a request. The [API](api.md) describes the wire format an
 ## First run
 
 Follow [Run locally](../README.md#run-locally). Compose runs Alembic before starting the services.
-`tools/check_stack.py` reads readiness, metrics, three streams and response shapes. An empty
+`tools/check_stack.py` reads readiness, metrics, four streams and response shapes, and posts a
+Strategy replay, which creates nothing. An empty
 database can pass with zero positions. **System Overview** shows seven services plus PostgreSQL.
 
 1. In **Market Data**, find a published discount curve. Try USD risk-free from EIOPA. The
@@ -94,6 +95,7 @@ and pin external libraries in `requirements.txt`. Compose passes the variables l
   Only Blotter serves history after close.
 - **No risk metric.** Check live benchmark observations, FX fixings and the warm-up window
   after a restart. `MISSING_FX` means that the USD total is incomplete.
-- **Slow response.** `/metrics` covers HTTP through response start for up to 1,000 recent requests
-  in five minutes. It excludes health, metrics and SSE. Measure execution and first valuation
+- **Slow response.** `/metrics` `latency_ms` covers HTTP through response start for up to 1,000
+  recent requests in five minutes. It excludes health, metrics and SSE. Sections such as
+  Strategy's `signals` add the service's own figures. Measure execution and first valuation
   independently. [Historical server benchmarks](architecture.md#wsgi-and-asgi) cover different workloads.

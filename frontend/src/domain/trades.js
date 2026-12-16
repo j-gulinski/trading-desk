@@ -203,6 +203,7 @@ function structuralValueOf(row, column) {
   const { trade } = row
   if (column === 'trade') return trade.tradeRef
   if (column === 'book') return trade.bookName
+  if (column === 'source') return trade.source
   if (column === 'assetClass') return trade.assetClass
   if (column === 'symbol') return instrumentLabelOf(trade)
   if (column === 'side') return tradePositionLabel(trade)

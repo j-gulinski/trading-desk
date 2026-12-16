@@ -310,3 +310,83 @@ class TradeEvent(Base):
     client_request_id = Column(Text, nullable=True)
     payload = Column(JSONB, nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class Strategy(Base):
+    """A strategy's configuration. A deleted strategy keeps its row for its signals."""
+
+    __tablename__ = "strategies"
+    __table_args__ = (
+        Index(
+            "ix_strategies_series", "market_data_provider", "symbol", "bar_interval_seconds",
+            postgresql_where=text("status <> 'DELETED'"),
+        ),
+    )
+
+    strategy_id = Column(UUID(as_uuid=True), primary_key=True)
+    type = Column(Text, nullable=False)
+    symbol = Column(Text, nullable=False)
+    asset_class = Column(Text, nullable=False)
+    market_data_provider = Column(Text, nullable=False)
+    params = Column(JSONB, nullable=False)
+    bar_interval_seconds = Column(Integer, nullable=False)
+    data_kind = Column(Text, nullable=False)
+    book_id = Column(UUID(as_uuid=True), ForeignKey("books.book_id"), nullable=True)
+    quantity = Column(Numeric, nullable=True)
+    execution_mode = Column(Text, nullable=False)
+    status = Column(Text, nullable=False)
+    # the first bar of the strategy's warm-up; a restart replays the stored bars from it
+    anchor_bar_time = Column(DateTime(timezone=True), nullable=True)
+    # the client_request_id of the order that opened the strategy's trade, until it is closed
+    open_order_id = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False)
+    updated_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class StrategySignal(Base):
+    __tablename__ = "strategy_signals"
+    __table_args__ = (
+        Index("ix_strategy_signals_strategy_id_bar_time", "strategy_id", "bar_time"),
+        Index("ix_strategy_signals_symbol_bar_time", "symbol", "bar_time"),
+    )
+
+    signal_id = Column(UUID(as_uuid=True), primary_key=True)
+    strategy_id = Column(UUID(as_uuid=True), ForeignKey("strategies.strategy_id"), nullable=False)
+    symbol = Column(Text, nullable=False)
+    market_data_provider = Column(Text, nullable=False)
+    bar_time = Column(DateTime(timezone=True), nullable=False)
+    price = Column(Numeric, nullable=False)
+    previous_state = Column(Text, nullable=False)
+    state = Column(Text, nullable=False)
+    reason = Column(Text, nullable=True)
+    indicators = Column(JSONB, nullable=False)
+    latency_us = Column(Integer, nullable=False)
+    quote_received_at = Column(DateTime(timezone=True), nullable=False)
+    emitted_at = Column(DateTime(timezone=True), nullable=False)
+    trade_client_request_id = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class StrategyBar(Base):
+    """A closed bar of one strategy series, kept while the series has a strategy."""
+
+    __tablename__ = "strategy_bars"
+    __table_args__ = (
+        UniqueConstraint(
+            "market_data_provider", "symbol", "interval_seconds", "bar_time",
+            name="uq_strategy_bars_series_bar_time",
+        ),
+    )
+
+    bar_id = Column(UUID(as_uuid=True), primary_key=True)
+    market_data_provider = Column(Text, nullable=False)
+    symbol = Column(Text, nullable=False)
+    interval_seconds = Column(Integer, nullable=False)
+    bar_time = Column(DateTime(timezone=True), nullable=False)
+    end_time = Column(DateTime(timezone=True), nullable=False)
+    open = Column(Numeric, nullable=False)
+    high = Column(Numeric, nullable=False)
+    low = Column(Numeric, nullable=False)
+    close = Column(Numeric, nullable=False)
+    quotes_count = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False)

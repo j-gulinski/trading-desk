@@ -4,23 +4,41 @@ import EmptyState from '../../components/EmptyState.jsx'
 import LoadingSkeleton from '../../components/LoadingSkeleton.jsx'
 import StatCard from '../../components/cards/StatCard.jsx'
 import StatusPill from '../../components/status/StatusPill.jsx'
+import ModeBadge from '../../components/strategies/ModeBadge.jsx'
+import SignalEventsTable from '../../components/strategies/SignalEventsTable.jsx'
 import StrategyCharts from '../../components/strategies/StrategyCharts.jsx'
+import StrategyOrders from '../../components/strategies/StrategyOrders.jsx'
+import StrategyTrades from '../../components/strategies/StrategyTrades.jsx'
 import SignalsTable from '../../components/strategies/SignalsTable.jsx'
-import { useStrategy, useStrategyBars } from '../../hooks/useStrategies.js'
+import { useSignalHistory, useStrategy, useStrategyBars } from '../../hooks/useStrategies.js'
+import { apiPut } from '../../services/apiClient.js'
+import { endpoints } from '../../services/endpoints.js'
+import { describeApiError } from '../../domain/apiErrors.js'
 import { formatAge, formatShortId, formatUnitPrice } from '../../domain/formatting.js'
 import {
   dataStateOf,
   formatIndicator,
+  formatQuantity,
   formatResult,
   intervalLabel,
   marketLabel,
+  openOrderIdsOf,
   paramsLabel,
   quoteTimeLabel,
+  reasonLabel,
   resultTone,
   typeLabel,
   warmupLabel,
 } from '../../domain/strategies.js'
-import { STATE_LEVELS } from '../../config/strategies.js'
+import { STREAM_STATUS } from '../../config/stream.js'
+import {
+  HISTORY_POLL_INTERVAL_MS,
+  ORDER_SIGNAL_COLUMN,
+  PAUSED,
+  STATE_LEVELS,
+  STRATEGY_SIGNAL_COLUMNS,
+  STRATEGY_SIGNALS_LIMIT,
+} from '../../config/strategies.js'
 
 const TONES = { up: 'pos', down: 'neg', flat: 'default' }
 
@@ -39,13 +57,17 @@ function hitRateOf(summary) {
 
 function PositionCard({ strategy, sinceStart }) {
   const open = sinceStart?.positions.findLast((position) => position.status === 'OPEN')
+  const since = strategy.position_since == null ? null : `since ${quoteTimeLabel(strategy.position_since)}`
+  let sub = since ?? 'opens on the next change to LONG'
+  if (open) {
+    const entry = since ?? `in ${quoteTimeLabel(open.entry_time)}`
+    sub = `${entry} at ${formatUnitPrice(open.entry_price, strategy.asset_class)} · ${formatResult(open.return)}`
+  }
   return (
     <StatCard
       label="Position"
       value={<StatusPill level={STATE_LEVELS[strategy.position] ?? 'unknown'} label={strategy.position} />}
-      sub={open
-        ? `in ${quoteTimeLabel(open.entry_time)} at ${formatUnitPrice(open.entry_price, strategy.asset_class)} · ${formatResult(open.return)}`
-        : 'opens on the next change to LONG'}
+      sub={sub}
     />
   )
 }
@@ -82,14 +104,61 @@ function ResultCards({ barsData }) {
   )
 }
 
-export default function StrategyScreen({ strategyId, onDuplicate, onDelete }) {
-  const { data: strategy, error, loading } = useStrategy(strategyId)
+function SignalsPanel({ strategy, history }) {
+  const { signals, loading, error, status } = history
+  const live = strategy.execution_mode === 'LIVE'
+  const columns = live ? [...STRATEGY_SIGNAL_COLUMNS, ORDER_SIGNAL_COLUMN] : STRATEGY_SIGNAL_COLUMNS
+
+  let content
+  if (loading && signals.length === 0) {
+    content = <LoadingSkeleton variant="list" rows={3} label="Loading signals" />
+  } else if (error != null && signals.length === 0) {
+    content = <EmptyState message="Strategy service unavailable — retrying." />
+  } else if (signals.length === 0) {
+    content = <EmptyState message="No signals yet." />
+  } else {
+    content = (
+      <SignalEventsTable
+        signals={signals}
+        columns={columns}
+        strategyOf={() => strategy}
+        caption="Signals of this strategy, newest first"
+        minWidth={live ? 540 : 480}
+      />
+    )
+  }
+
+  return (
+    <Panel
+      title="SIGNALS"
+      className="strategy-grid__wide"
+      meta={
+        <>
+          {status === STREAM_STATUS.reconnecting && <StatusPill level="degraded" label="RECONNECTING" compact />}
+          <span>{signals.length} {signals.length === 1 ? 'signal' : 'signals'}</span>
+        </>
+      }
+    >
+      {content}
+    </Panel>
+  )
+}
+
+export default function StrategyScreen({ strategyId, books, onEdit, onDuplicate, onDelete }) {
+  const { data: strategy, error, loading, apply } = useStrategy(strategyId)
   const bars = useStrategyBars(strategyId, strategy?.warmup.bars_seen)
+  const history = useSignalHistory({
+    strategyId,
+    limit: STRATEGY_SIGNALS_LIMIT,
+    intervalMs: strategy?.execution_mode === 'LIVE' ? HISTORY_POLL_INTERVAL_MS : null,
+  })
   const [highlight, setHighlight] = useState(null)
+  const [statusPending, setStatusPending] = useState(false)
+  const [actionError, setActionError] = useState(null)
 
   const back = <a className="strategy-back" href="#/strategies">← Strategies</a>
 
-  if (loading) {
+  if (loading && strategy == null) {
     return (
       <section className="page strategy-screen">
         {back}
@@ -102,11 +171,30 @@ export default function StrategyScreen({ strategyId, onDuplicate, onDelete }) {
       <section className="page strategy-screen">
         {back}
         <EmptyState message={error?.status === 404
-          ? 'Strategy not found — it was deleted or the service restarted.'
+          ? 'Strategy not found — it was deleted.'
           : 'Strategy service unavailable — retrying.'}
         />
       </section>
     )
+  }
+
+  const paused = strategy.status === PAUSED
+  const live = strategy.execution_mode === 'LIVE'
+
+  async function toggleStatus() {
+    const next = paused ? 'ACTIVE' : PAUSED
+    setStatusPending(true)
+    setActionError(null)
+    try {
+      apply(await apiPut(endpoints.strategy.strategy(strategyId), { status: next }))
+    } catch (err) {
+      setActionError(describeApiError(err, {
+        service: 'Strategy service',
+        outcome: paused ? 'the strategy was not resumed.' : 'the strategy was not paused.',
+      }))
+    } finally {
+      setStatusPending(false)
+    }
   }
 
   const barsData = bars.data
@@ -118,6 +206,7 @@ export default function StrategyScreen({ strategyId, onDuplicate, onDelete }) {
   const lastData = strategy.last_data_time == null
     ? 'none yet'
     : `${quoteTimeLabel(strategy.last_data_time)} · received ${quoteTimeLabel(strategy.last_data_received_at)}`
+  const book = books?.find((candidate) => candidate.id === strategy.book_id)
 
   return (
     <section className="page strategy-screen">
@@ -126,25 +215,58 @@ export default function StrategyScreen({ strategyId, onDuplicate, onDelete }) {
         <div className="strategy-head__title">
           <h1>
             {typeLabel(strategy.type)}
-            <span>{marketLabel(strategy)}</span>
+            <span className="strategy-head__market">{marketLabel(strategy)}</span>
+            <ModeBadge mode={strategy.execution_mode} paused={paused} compact={false} />
           </h1>
           <p>{intervalLabel(strategy.bar_interval_seconds)} bars · {paramsLabel(strategy.params)}</p>
         </div>
         <div className="strategy-head__actions">
-          <button type="button" className="strategy-action" data-panel-trigger onClick={() => onDuplicate(strategy)}>
+          <button
+            type="button"
+            className="strategy-action"
+            disabled={statusPending}
+            onClick={toggleStatus}
+          >
+            {paused ? 'Resume' : 'Pause'}
+          </button>
+          <button
+            type="button"
+            className="strategy-action"
+            data-panel-trigger
+            disabled={statusPending}
+            onClick={() => {
+              setActionError(null)
+              onEdit(strategy, apply)
+            }}
+          >
+            Edit parameters
+          </button>
+          <button
+            type="button"
+            className="strategy-action"
+            data-panel-trigger
+            onClick={() => {
+              setActionError(null)
+              onDuplicate(strategy)
+            }}
+          >
             Duplicate
           </button>
           <button
             type="button"
             className="strategy-action strategy-action--danger"
             data-panel-trigger
-            onClick={() => onDelete(strategy)}
+            onClick={() => {
+              setActionError(null)
+              onDelete(strategy)
+            }}
           >
             Delete
           </button>
         </div>
       </header>
 
+      {actionError && <div className="strategy-alert" role="alert">{actionError}</div>}
       {error != null && (
         <div className="strategy-alert" role="status">Strategy service is not answering — showing the last state.</div>
       )}
@@ -154,7 +276,9 @@ export default function StrategyScreen({ strategyId, onDuplicate, onDelete }) {
         <StatCard
           label="Signal"
           value={<StatusPill level={STATE_LEVELS[strategy.state] ?? 'unknown'} label={strategy.state} />}
-          sub={strategy.reason ?? `warming up · ${warmupLabel(strategy.warmup)}`}
+          sub={strategy.reason == null
+            ? `warming up · ${warmupLabel(strategy.warmup)}`
+            : reasonLabel(strategy.reason)}
         />
         <PositionCard strategy={strategy} sinceStart={sinceStart} />
         <ResultCards barsData={barsData} />
@@ -178,7 +302,7 @@ export default function StrategyScreen({ strategyId, onDuplicate, onDelete }) {
           </div>
         ) : barsData.bars.length === 0 ? (
           <div className="strategy-chart-placeholder">
-            {strategy.data_status === 'CATCHING_UP' ? 'Loading history…' : 'No closed bars yet.'}
+            {strategy.data_status === 'LOADING' ? 'Loading history…' : 'No closed bars yet.'}
           </div>
         ) : (
           <StrategyCharts
@@ -194,33 +318,50 @@ export default function StrategyScreen({ strategyId, onDuplicate, onDelete }) {
         )}
       </Panel>
 
-      <div className="strategy-columns">
-        <div className="strategy-tables">
-          <Panel title="SINCE START" meta={`from ${quoteTimeLabel(strategy.created_at, { exact: false })} · close to close, no costs`}>
-            <SignalsTable
-              signals={positions}
-              firstNumber={simulated.length + 1}
-              empty="No position since start — one opens on the next change to LONG."
-              caption="Positions since start"
-              assetClass={strategy.asset_class}
-              highlight={highlight}
-              onHighlight={setHighlight}
-            />
-          </Panel>
-          <Panel title="HISTORICAL SIMULATION" meta="bars before start · close to close, no costs">
-            <SignalsTable
-              signals={simulated}
-              empty={simulation == null ? 'Loading history…' : 'No LONG signal in the bars before start.'}
-              caption="Historical simulation"
-              assetClass={strategy.asset_class}
-              highlight={highlight}
-              onHighlight={setHighlight}
-            />
-          </Panel>
-        </div>
+      <div className="strategy-grid">
+        <SignalsPanel strategy={strategy} history={history} />
+        {live && <StrategyOrders strategyId={strategyId} />}
+        {live && (
+          <StrategyTrades
+            orderIds={openOrderIdsOf(history.signals)}
+            signalsLoading={history.loading}
+          />
+        )}
 
-        <Panel title="DETAILS">
+        <Panel title="SINCE START" meta={`from ${quoteTimeLabel(strategy.created_at, { exact: false })} · close to close, no costs`}>
+          <SignalsTable
+            signals={positions}
+            firstNumber={simulated.length + 1}
+            empty="No position since start — one opens on the next change to LONG."
+            caption="Positions since start"
+            assetClass={strategy.asset_class}
+            highlight={highlight}
+            onHighlight={setHighlight}
+          />
+        </Panel>
+        <Panel title="HISTORICAL SIMULATION" meta="bars before start · close to close, no costs">
+          <SignalsTable
+            signals={simulated}
+            empty={simulation == null ? 'Loading history…' : 'No LONG signal in the bars before start.'}
+            caption="Historical simulation"
+            assetClass={strategy.asset_class}
+            highlight={highlight}
+            onHighlight={setHighlight}
+          />
+        </Panel>
+
+        <Panel title="DETAILS" className="strategy-grid__wide">
           <dl className="strategy-facts">
+            <Fact label="MODE">
+              <ModeBadge mode={strategy.execution_mode} />
+            </Fact>
+            <Fact label="STATUS">{strategy.status ?? '—'}</Fact>
+            {live && (
+              <>
+                <Fact label="BOOK">{book?.name ?? formatShortId(strategy.book_id)}</Fact>
+                <Fact label="QUANTITY">{formatQuantity(strategy.quantity)}</Fact>
+              </>
+            )}
             <Fact label="DATA">
               <StatusPill level={data.level} label={data.label} compact />
             </Fact>

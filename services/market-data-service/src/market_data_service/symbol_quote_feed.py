@@ -1,13 +1,17 @@
 import time
 from abc import ABC, abstractmethod
+from dataclasses import asdict
 from functools import partial
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from desk_runtime.functions import utcnow
 from desk_runtime.logging_config import get_logger
 
-from market_data_service import quote_board
+from market_data_service import bar_store, quote_board
 from market_data_service.config import QUOTE_FEED_RECHECK_SECONDS, settings
 from market_data_service.providers.base import ProviderDataError
+from market_data_service.publisher import publish_bar
 
 log = get_logger(settings.runtime.service_name)
 
@@ -91,6 +95,10 @@ class SymbolQuoteFeed(ABC):
         """True or False when the provider says whether the symbol's market is open, else None."""
         return None
 
+    def minute_bars(self, entry, payload, received_at):
+        """The closed one-minute bars in a poll payload, oldest first; none for a tick provider."""
+        return []
+
     def capabilities(self):
         return {"ticks": self.ticks, "bar_intervals": list(self.bar_intervals)}
 
@@ -121,8 +129,13 @@ class SymbolQuoteFeed(ABC):
         ticks, errors = {}, {}
         for entry in entries:
             try:
-                quotes = self.normalize(entry, payloads.get(entry.symbol), received_at)
-                ticks[entry.symbol] = quote_board.store_and_publish(quotes, self.classifier(entry))
+                payload = payloads.get(entry.symbol)
+                accepted_until = quote_board.accepted_provider_time(self.provider, entry.symbol)
+                quotes = self.normalize(entry, payload, received_at)
+                bars = self.minute_bars(entry, payload, received_at)
+                classifier = self.classifier(entry)
+                ticks[entry.symbol] = quote_board.store_and_publish(quotes, classifier)
+                self._store_and_publish_bars(bars, accepted_until, classifier)
             except ProviderDataError as error:
                 errors[entry.symbol] = error.detail
             except (ArithmeticError, TypeError, ValueError) as error:
@@ -133,6 +146,20 @@ class SymbolQuoteFeed(ABC):
             log.warning("quote_unavailable", provider=self.provider, symbol=symbol, detail=detail)
         self.runtime.record_success()
         return ticks
+
+    def _store_and_publish_bars(self, bars, accepted_until, classifier):
+        """Publishes the bars that end after the last accepted quote, as the quotes were. A bar
+        the database refuses is still published: the stream does not wait for storage."""
+        new = [bar for bar in bars if accepted_until is None or bar.end_time > accepted_until]
+        if not new:
+            return
+        try:
+            bar_store.store(new)
+        except SQLAlchemyError as error:
+            log.warning("bar_store_failed", provider=self.provider, symbol=new[0].symbol,
+                        bars=len(new), error=type(error).__name__)
+        for bar in new:
+            publish_bar({**asdict(bar), **classifier, "event_time": bar.received_at})
 
     def _request(self, call, event, **context):
         """One budgeted provider call outside the poll round; returns its payload or None."""

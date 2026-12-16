@@ -36,6 +36,7 @@ def _trade_record(trade: Trade) -> dict:
         "close_price_timestamp": trade.close_price_timestamp,
         "close_snapshot_id": trade.close_snapshot_id,
         "client_seen_price": trade.client_seen_price,
+        "client_request_id": trade.client_request_id,
         "source": trade.source,
         "created_by_service": trade.created_by_service,
         "terms": trade_terms(trade, instrument),
@@ -44,7 +45,7 @@ def _trade_record(trade: Trade) -> dict:
 
 
 def list_trades(session, *, book_id=None, asset_class=None, status=None, symbol=None,
-                client_request_id=None, limit=100, offset=0) -> list[dict]:
+                client_request_ids=None, limit=100, offset=0) -> list[dict]:
     query = session.query(Trade).join(Trade.instrument).options(contains_eager(Trade.instrument))
     if book_id is not None:
         query = query.filter(Trade.book_id == uuid.UUID(book_id))
@@ -54,8 +55,8 @@ def list_trades(session, *, book_id=None, asset_class=None, status=None, symbol=
         query = query.filter(Trade.status == status)
     if symbol is not None:
         query = query.filter(Instrument.symbol == symbol)
-    if client_request_id is not None:
-        query = query.filter(Trade.client_request_id == client_request_id)
+    if client_request_ids is not None:
+        query = query.filter(Trade.client_request_id.in_(client_request_ids))
     rows = query.order_by(Trade.opened_at.desc(), Trade.trade_id.desc()).limit(limit).offset(offset).all()
     return [_trade_record(row) for row in rows]
 

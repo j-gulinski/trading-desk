@@ -1,6 +1,7 @@
 import StatusPill from '../status/StatusPill.jsx'
 import { VALUATION_STATUS_LABEL, VALUATION_STATUS_LEVEL } from '../../config/valuations.js'
 import { providerLabel } from '../../config/providers.js'
+import { TRADE_SOURCE_LABELS } from '../../config/trades.js'
 import { classLabelOf, formatMarkAmount } from '../../domain/catalogue.js'
 import {
   formatClockTime,
@@ -43,6 +44,8 @@ export default function TradeCell({ column, row, onSelect }) {
       )
     case 'book':
       return trade.bookName
+    case 'source':
+      return trade.source == null ? '—' : (TRADE_SOURCE_LABELS[trade.source] ?? trade.source)
     case 'assetClass':
       return (
         <span className="class-tag">

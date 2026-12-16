@@ -44,7 +44,8 @@ export default function SignalsTable({ signals, firstNumber = 1, empty, caption,
       onRowMouseEnter={(row) => onHighlight(row.number)}
       onRowMouseLeave={() => onHighlight(null)}
       caption={caption}
-      minWidth={560}
+      wrapClassName="data-table-wrap--scroll"
+      minWidth={520}
     />
   )
 }

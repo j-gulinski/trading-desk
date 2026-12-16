@@ -40,6 +40,11 @@ function normalizedLevel(
   return levelFor(info)
 }
 
+function streamOf(stream) {
+  if (stream == null || typeof stream.connected !== 'boolean') return null
+  return { connected: stream.connected, reconnects: stream.reconnects ?? null }
+}
+
 export function normalizeServiceStatus(
   raw,
   { now = Date.now(), monitoringUnavailable = false } = {},
@@ -64,6 +69,9 @@ export function normalizeServiceStatus(
       }),
       status: info?.status ?? 'UNKNOWN',
       p95Ms: stale || monitoringDown ? null : (info?.p95_ms ?? null),
+      // Only the services that report signals carry the key; a null value still shows as a dash.
+      signalP95Ms: info?.signal_p95_ms === undefined ? undefined : (stale || monitoringDown ? null : info.signal_p95_ms),
+      stream: streamOf(info?.stream),
       ageMs,
       stale,
       error: info?.error ?? null,

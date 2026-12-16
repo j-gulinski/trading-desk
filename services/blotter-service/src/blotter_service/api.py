@@ -26,15 +26,19 @@ def _trade_query():
     book_id = normalized_uuid(book)
     if book and not book_id:
         bottle.abort(400, "book_id must be a UUID")
-    key = query_text("client_request_id")
-    if "client_request_id" in bottle.request.query and key is None:
+    keys = query_text("client_request_id")
+    if keys is not None:
+        keys = [key.strip() for key in keys.split(",") if key.strip()]
+    if "client_request_id" in bottle.request.query and not keys:
         bottle.abort(400, "client_request_id must not be empty")
+    if keys is not None and len(keys) > MAX_TRADE_PAGE_SIZE:
+        bottle.abort(400, f"client_request_id takes at most {MAX_TRADE_PAGE_SIZE} ids")
     return {
         "book_id": book_id,
         "asset_class": query_text("asset_class"),
         "status": query_text("status"),
         "symbol": query_text("symbol"),
-        "client_request_id": key,
+        "client_request_ids": keys,
         "limit": limit,
         "offset": offset,
     }

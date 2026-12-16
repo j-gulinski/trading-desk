@@ -29,7 +29,9 @@ React uses a single nginx gateway for HTTP and event streams.
 ```mermaid
 flowchart LR
     M[Market Data] -->|Quotes and curves| P[Pricing]
-    M -->|Watchlist, quote and bar history| S[Strategy]
+    M -->|Stream, quote and bar history| S[Strategy]
+    S -->|LIVE orders| T
+    S -->|LIVE book check| K
     T[Trade Action] -->|Committed events| P
     P -->|Valuations| B[Blotter]
     K[Books] -->|Book metadata| D[(PostgreSQL)]
@@ -85,9 +87,11 @@ provides `catalog()` to list their parameters, types and defaults.
 
 ### Strategy service
 
-Strategy runs on port 8009 behind `/api/strategy/` and keeps strategies in memory, so a restart
-clears them. A strategy needs a provider–symbol pair on the Market Data watchlist. Strategies on
-the same provider, symbol and interval share one bar series.
+Strategy runs on port 8009 behind `/api/strategy/`. It stores strategies, their bars and
+signals, so a restart brings each strategy back in the same state. A strategy needs a
+provider–symbol pair on the Market Data watchlist. Strategies with the same provider, symbol and
+interval share one bar series. [Strategy Service](docs/strategy-service.md) describes the
+service's threads, warm-up, restart and failure modes.
 
 ```sh
 curl -X POST http://127.0.0.1:3000/api/strategy/strategies -H 'Content-Type: application/json' \
@@ -99,36 +103,54 @@ What the provider serves (`GET /api/market-data/capabilities`) decides how bars 
 
 - **Provider bars.** Twelve Data serves closed 1 min, 5 min, 15 min, 1 h and 1 day bars. Market
   Data stores them in `market_data_bars` and passes each one to the strategy unchanged, on the
-  provider's own grid.
+  provider's own grid. One-minute bars arrive on the Market Data stream after each poll.
 - **Bars built from quotes.** Finnhub sends quotes, and Strategy builds tick, 1, 5 and 15 minute
   bars from them ([rules](docs/api.md#strategies)).
 
-A strategy shows `CATCHING_UP` until its history arrives: up to 300 provider bars, or up to 4,990
-minutes of stored quotes. Each new strategy asks for the bars closed since its series last
-loaded, so it warms up on current data. A series of provider bars of 5 minutes or longer asks
-for each next bar after it should have closed. A series keeps its last 300 closed bars.
+A strategy shows `LOADING` until its history arrives: up to 300 provider bars, or up to 4,990
+minutes of stored quotes. After that the stream keeps it current. Its data is `LIVE`, or
+`STALE` when the pair's latest event is older than the provider's threshold or no event has
+come yet. A closed market stays `LIVE` and is marked closed. A series of provider bars of 5
+minutes or longer requests each next bar after that bar should have closed. A series keeps its
+last 300 closed bars.
 
-The signal (`state`) continues from that history. The position starts `FLAT`, opens when the
+Every change of a strategy's signal after its warm-up is published as `signal_update` on
+`GET /api/strategy/signals/stream` and stored. `GET /api/strategy/signals` reads the stored
+signals back.
+
+The signal (`state`) continues from the history. The position starts `FLAT`. It opens when the
 signal changes to `LONG` on a bar closed after the strategy started, and closes when the signal
 leaves `LONG`. A `LONG` carried over from history opens nothing.
 
-The Strategies view lists strategies with their signal, position and data state. **New
-strategy** opens a prefilled form whose bar choices follow the provider; its preview replays
-current history and creates nothing. A watched pair in Market Data links to the same form. Each
-strategy's page shows the close with its indicators and a start line, the positions since start,
-and the historical simulation on the bars before start with its hit rate and return against buy
-and hold. Hovering over a bar shows its prices, its indicators and the signal or position it
-belongs to.
+Two views show strategies:
+
+- **Strategies** lists strategies with their mode (`PAPER` or `LIVE`), status, signal, position
+  and data state. **New strategy** opens a prefilled form; its bar choices depend on the
+  provider, and a `LIVE` strategy takes an active book of the pair's asset class and a quantity.
+  The form's preview replays current history and creates nothing. A watched pair in Market Data
+  links to the same form.
+- **Signals**, under System, shows signal latency and strategy update time (p50 to max), the
+  service's counters and queue depths, its Market Data stream and every strategy's signals as
+  they arrive.
+
+Each strategy's page can pause, resume or edit the parameters of the strategy, and shows:
+
+- the close with its indicators and a start line;
+- its signals, newest first, kept current by the signal stream;
+- for `LIVE`, the orders it sent and the trades they opened;
+- the positions since start;
+- the historical simulation on the bars before start, with its hit rate and its return against
+  buy and hold.
+
+Hovering over a bar shows its prices, its indicators and the signal or position it belongs to.
 
 A signal or position buys at the close of its first `LONG` bar and sells at the close of the
 first bar that is no longer `LONG`. An open position is marked at the last close. A simulated
-signal still `LONG` at start is `UNFINISHED`: marked at the last close before start and left out
-of the hit rate. Results ignore costs and slippage.
+signal still `LONG` at start is `UNFINISHED`. It is marked at the last close before start and
+left out of the hit rate. Results ignore costs and slippage.
 
 Known limitations:
 
-- One-minute bars and quote-built bars arrive only through history loads, so such a series stops
-  at the time it last loaded.
 - Warm-up uses at most the last 300 bars, so EMA and RSI match a replay of those 300 closes, not
   of a longer history.
 - Market Data returns at most 5,000 stored quotes per history request. For a pair quoted every

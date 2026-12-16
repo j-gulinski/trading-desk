@@ -4,16 +4,22 @@ import EmptyState from '../EmptyState.jsx'
 import LoadingSkeleton from '../LoadingSkeleton.jsx'
 import NumberField from '../trades/NumberField.jsx'
 import StatusPill from '../status/StatusPill.jsx'
+import ModeBadge from './ModeBadge.jsx'
+import ParamFields from './ParamFields.jsx'
 import StrategyCharts from './StrategyCharts.jsx'
 import { apiPost } from '../../services/apiClient.js'
 import { endpoints } from '../../services/endpoints.js'
 import { describeApiError } from '../../domain/apiErrors.js'
+import { assetClassLabel } from '../../domain/catalogue.js'
 import { providerLabel } from '../../config/providers.js'
 import { useStrategyPreview } from '../../hooks/useStrategies.js'
 import {
+  describeStrategyRefusal,
+  executionPayloadOf,
   formatResult,
   intervalFor,
   intervalLabel,
+  liveBooksFor,
   paramTextsOf,
   resultTone,
   strategyPayloadOf,
@@ -22,16 +28,9 @@ import {
 import {
   CREATE_TIMEOUT_MS,
   DEFAULT_BAR_INTERVAL,
+  EXECUTION_MODES,
   STATE_LEVELS,
 } from '../../config/strategies.js'
-
-// 400, 409 and 503 carry the service's reason: a bad parameter, an unwatched pair or Market Data.
-function describeRefusal(error, outcome) {
-  if ([400, 409, 503].includes(error?.status) && typeof error.body?.error === 'string') {
-    return `${outcome} — ${error.body.error}.`
-  }
-  return describeApiError(error, { service: 'Strategy service', outcome: `${outcome.toLowerCase()}.` })
-}
 
 function Preview({ preview, assetClass, params, tick }) {
   const { data, error, loading } = preview
@@ -44,7 +43,7 @@ function Preview({ preview, assetClass, params, tick }) {
         <span>{loading ? 'Updating…' : !error && data?.bars.length ? `${summary.bars} ready bars` : ''}</span>
       </header>
       {error ? (
-        <div className="strategy-preview__empty" role="alert">{describeRefusal(error, 'No preview')}</div>
+        <div className="strategy-preview__empty" role="alert">{describeStrategyRefusal(error, 'No preview')}</div>
       ) : data == null ? (
         <div className="strategy-preview__empty">Reading history from Market Data…</div>
       ) : data.bars.length === 0 ? (
@@ -89,7 +88,12 @@ function Preview({ preview, assetClass, params, tick }) {
   )
 }
 
-function StrategyForm({ catalog, intervals, pairs, preset, onCreated, onClose }) {
+function bookNoteOf(books, booksError, liveBooks, assetClass) {
+  if (books == null) return booksError ? 'Books service unavailable — could not load books.' : null
+  return liveBooks.length === 0 ? `No active book takes ${assetClassLabel(assetClass)}.` : null
+}
+
+function StrategyForm({ catalog, intervals, pairs, books, booksError, preset, mode, onModeChange, onCreated, onClose }) {
   const initialType = catalog.some((entry) => entry.type === preset?.type) ? preset.type : catalog[0].type
   const [type, setType] = useState(initialType)
   const [params, setParams] = useState(() =>
@@ -99,6 +103,8 @@ function StrategyForm({ catalog, intervals, pairs, preset, onCreated, onClose })
     pairs.some((pair) => pair.id === preset?.pairId) ? preset.pairId : pairs[0].id,
   )
   const [barInterval, setBarInterval] = useState(preset?.interval ?? DEFAULT_BAR_INTERVAL)
+  const [bookId, setBookId] = useState(preset?.bookId ?? '')
+  const [quantity, setQuantity] = useState(preset?.quantity ?? '')
   const [pending, setPending] = useState(false)
   const [submitError, setSubmitError] = useState(null)
 
@@ -110,6 +116,10 @@ function StrategyForm({ catalog, intervals, pairs, preset, onCreated, onClose })
     [type, pair, interval, params],
   )
   const preview = useStrategyPreview(payload)
+  const live = mode === 'LIVE'
+  const liveBooks = liveBooksFor(books, pair.assetClass)
+  const book = liveBooks.find((candidate) => candidate.id === bookId) ?? null
+  const bookNote = bookNoteOf(books, booksError, liveBooks, pair.assetClass)
   const missingPreset = preset?.pairId != null && !pairs.some((candidate) => candidate.id === preset.pairId)
 
   function chooseType(next) {
@@ -123,9 +133,10 @@ function StrategyForm({ catalog, intervals, pairs, preset, onCreated, onClose })
     setPending(true)
     setSubmitError(null)
     try {
-      onCreated(await apiPost(endpoints.strategy.list, payload, { timeoutMs: CREATE_TIMEOUT_MS }))
+      const body = { ...payload, ...executionPayloadOf({ mode, bookId: book?.id, quantity }) }
+      onCreated(await apiPost(endpoints.strategy.list, body, { timeoutMs: CREATE_TIMEOUT_MS }))
     } catch (err) {
-      setSubmitError(describeRefusal(err, 'Not created'))
+      setSubmitError(describeStrategyRefusal(err, 'Not created'))
       setPending(false)
     }
   }
@@ -151,18 +162,7 @@ function StrategyForm({ catalog, intervals, pairs, preset, onCreated, onClose })
         </select>
       </div>
 
-      <div className="strategy-form__row">
-        {Object.keys(params).map((name) => (
-          <div key={`${type}-${name}`} className="panel-form__field">
-            <label className="panel-form__label" htmlFor={`strategy-form-${name}`}>{name.toUpperCase()}</label>
-            <NumberField
-              id={`strategy-form-${name}`}
-              value={params[name]}
-              onChange={(next) => setParams((current) => ({ ...current, [name]: next }))}
-            />
-          </div>
-        ))}
-      </div>
+      <ParamFields type={type} params={params} onChange={setParams} />
 
       <div className="strategy-form__row">
         <div className="panel-form__field">
@@ -195,13 +195,58 @@ function StrategyForm({ catalog, intervals, pairs, preset, onCreated, onClose })
         </div>
       </div>
 
+      <div className="strategy-form__row">
+        <div className="panel-form__field">
+          <label className="panel-form__label" htmlFor="strategy-form-mode">EXECUTION MODE</label>
+          <select
+            id="strategy-form-mode"
+            className="panel-form__select"
+            value={mode}
+            onChange={(event) => {
+              onModeChange(event.target.value)
+              setSubmitError(null)
+            }}
+          >
+            {EXECUTION_MODES.map((option) => (
+              <option key={option} value={option}>{option}</option>
+            ))}
+          </select>
+        </div>
+        {live && (
+          <>
+            <div className="panel-form__field">
+              <label className="panel-form__label" htmlFor="strategy-form-book">BOOK</label>
+              <select
+                id="strategy-form-book"
+                className="panel-form__select"
+                value={book?.id ?? ''}
+                onChange={(event) => setBookId(event.target.value)}
+                aria-describedby={bookNote ? 'strategy-form-book-note' : undefined}
+              >
+                <option value="">{books == null ? 'Books unavailable' : 'Select book…'}</option>
+                {liveBooks.map((candidate) => (
+                  <option key={candidate.id} value={candidate.id}>{candidate.name}</option>
+                ))}
+              </select>
+              {bookNote && (
+                <span id="strategy-form-book-note" className="panel-form__error" role="alert">{bookNote}</span>
+              )}
+            </div>
+            <div className="panel-form__field">
+              <label className="panel-form__label" htmlFor="strategy-form-quantity">QUANTITY</label>
+              <NumberField id="strategy-form-quantity" value={quantity} onChange={setQuantity} />
+            </div>
+          </>
+        )}
+      </div>
+
       <Preview preview={preview} assetClass={pair.assetClass} params={payload.params} tick={interval === 0} />
 
       {submitError && <div className="panel-form__submit-error" role="alert">{submitError}</div>}
 
       <div className="panel-form__actions">
         <button type="button" className="panel-form__cancel" onClick={onClose}>Cancel</button>
-        <button type="submit" className="panel-form__submit" disabled={pending}>
+        <button type="submit" className="panel-form__submit" disabled={pending || (live && book == null)}>
           {pending ? 'Creating…' : 'Create strategy'}
         </button>
       </div>
@@ -210,7 +255,8 @@ function StrategyForm({ catalog, intervals, pairs, preset, onCreated, onClose })
 }
 
 export default function NewStrategyPanel({ formData, preset, onCreated, onClose }) {
-  const { catalog, intervals, pairs, error } = formData
+  const { catalog, intervals, pairs, books, booksError, error } = formData
+  const [mode, setMode] = useState(preset?.mode ?? 'PAPER')
   const ready = catalog != null && intervals != null && pairs != null
 
   let content
@@ -224,7 +270,20 @@ export default function NewStrategyPanel({ formData, preset, onCreated, onClose 
   } else if (pairs.length === 0) {
     content = <EmptyState message="No pairs on the watchlist — add one in Market Data first." />
   } else {
-    content = <StrategyForm catalog={catalog} intervals={intervals} pairs={pairs} preset={preset} onCreated={onCreated} onClose={onClose} />
+    content = (
+      <StrategyForm
+        catalog={catalog}
+        intervals={intervals}
+        pairs={pairs}
+        books={books}
+        booksError={booksError}
+        preset={preset}
+        mode={mode}
+        onModeChange={setMode}
+        onCreated={onCreated}
+        onClose={onClose}
+      />
+    )
   }
 
   return (
@@ -232,6 +291,7 @@ export default function NewStrategyPanel({ formData, preset, onCreated, onClose 
       eyebrow="STRATEGIES"
       title={preset?.title ?? 'New strategy'}
       subtitle="type, parameters, watched pair & bar"
+      headActions={<ModeBadge mode={mode} compact={false} />}
       wide
       onClose={onClose}
     >

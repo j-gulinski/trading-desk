@@ -1,5 +1,5 @@
 """One bar rule for history and stream: a quote is added to its interval, a provider bar is a
-closed bar already."""
+closed bar already. Stream events are parsed here once, into the same observations."""
 
 import math
 from dataclasses import dataclass
@@ -32,7 +32,8 @@ class Quote:
 
 @dataclass(frozen=True, slots=True)
 class ProviderBar:
-    """A provider's closed bar covering [start_time, end_time)."""
+    """A closed bar covering [start_time, end_time): a provider's, or one this service built
+    from `quotes` quotes and stored."""
 
     start_time: datetime
     end_time: datetime
@@ -41,6 +42,7 @@ class ProviderBar:
     low: float
     close: float
     received_at: datetime | None
+    quotes: int = 1
 
 
 @dataclass(slots=True)
@@ -53,6 +55,58 @@ class Bar:
     close: float
     quotes: int
     source: str
+
+
+def closed_bar(bar: ProviderBar, source: str) -> Bar:
+    return Bar(bar.start_time, bar.end_time, bar.open, bar.high, bar.low, bar.close, bar.quotes, source)
+
+
+@dataclass(frozen=True, slots=True)
+class Freshness:
+    """What Market Data published with a pair's latest event, as desk_domain.freshness.classify
+    takes it."""
+
+    provider_timestamp: datetime | None
+    received_at: datetime | None
+    stale_after_seconds: float | None
+    market_open: bool | None
+    closed_stale_after_seconds: float | None
+    grade: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class MarketEvent:
+    """One stream event for a pair: a quote, or a provider bar of `interval_seconds`."""
+
+    provider: str
+    symbol: str
+    observation: Quote | ProviderBar
+    interval_seconds: int | None
+    freshness: Freshness
+
+
+def parse_event(event_type: str, data: dict) -> MarketEvent | None:
+    """A market_tick or market_bar event; None for other events and for one without a pair or
+    a provider time."""
+    provider, symbol = data.get("provider"), data.get("symbol")
+    if not isinstance(provider, str) or not isinstance(symbol, str):
+        return None
+    if event_type == "market_tick":
+        observation, interval = parse_quote(provider, symbol, data), None
+    elif event_type == "market_bar":
+        observation, interval = parse_bar(data), data.get("interval_seconds")
+    else:
+        return None
+    if observation is None:
+        return None
+    data_time = observation.provider_timestamp if isinstance(observation, Quote) else observation.end_time
+    market_open = data.get("market_open")
+    freshness = Freshness(
+        data_time, _instant(data.get("received_at")), _seconds(data.get("stale_after_seconds")),
+        market_open if isinstance(market_open, bool) else None,
+        _seconds(data.get("closed_stale_after_seconds")), data.get("quote_grade"),
+    )
+    return MarketEvent(provider, symbol, observation, interval, freshness)
 
 
 def parse_quote(provider: str, symbol: str, fields: dict) -> Quote | None:
@@ -74,7 +128,7 @@ def parse_quote(provider: str, symbol: str, fields: dict) -> Quote | None:
 
 
 def parse_bar(fields: dict) -> ProviderBar | None:
-    """A provider bar from a bar history row; None without its start and end."""
+    """A provider bar from a bar history row or a stream event; None without its start and end."""
     start, end = _instant(fields.get("start_time")), _instant(fields.get("end_time"))
     if start is None or end is None:
         return None
@@ -91,6 +145,11 @@ def _number(value) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return math.nan
+
+
+def _seconds(value) -> float | None:
+    number = _number(value)
+    return number if number is not None and math.isfinite(number) and number > 0 else None
 
 
 def _instant(value) -> datetime | None:
@@ -156,7 +215,7 @@ class BarBuilder:
         rejection = self._order(bar.start_time)
         if rejection is not None:
             return rejection
-        return Bar(bar.start_time, bar.end_time, bar.open, bar.high, bar.low, bar.close, 1, source)
+        return closed_bar(bar, source)
 
     def _order(self, timestamp: datetime) -> Rejection | None:
         """Rejects an observation that is not newer than the last accepted one."""

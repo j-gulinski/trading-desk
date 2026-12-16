@@ -125,7 +125,7 @@ def load_settings(environ=os.environ):
         finnhub_provider_limit_per_minute=positive("FINNHUB_PROVIDER_LIMIT_PER_MINUTE", 60),
         twelve_data_api_key=env.text("TWELVE_DATA_API_KEY"),
         # 0 leaves pacing to the daily budget alone.
-        twelve_data_poll_seconds=env.integer("TWELVE_DATA_POLL_SECONDS", 900, minimum=0),
+        twelve_data_poll_seconds=env.integer("TWELVE_DATA_POLL_SECONDS", 60, minimum=0),
         twelve_data_provider_limit_per_day=positive("TWELVE_DATA_PROVIDER_LIMIT_PER_DAY", 800),
         twelve_data_provider_limit_per_minute=positive(
             "TWELVE_DATA_PROVIDER_LIMIT_PER_MINUTE", 8

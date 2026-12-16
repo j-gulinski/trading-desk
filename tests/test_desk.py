@@ -136,3 +136,15 @@ def test_twelve_data_bars_leave_out_the_running_bar_and_end_days_on_the_provider
     )]
     july = normalize_bars("EURUSD", "FX", "USD", 86400, {"values": [{"datetime": "2026-07-15", **ohlc}]}, now)
     assert july[0].start_time == datetime(2026, 7, 14, 21, tzinfo=timezone.utc)
+
+
+def test_service_is_degraded_by_http_or_signal_p95():
+    from monitoring_service.monitor import classify
+
+    assert classify("UP", 900, 1000, 9.5, 10) == ("UP", None)
+    assert classify("UP", None, 1000, None, 10) == ("UP", None)
+    assert classify("UP", 1200, 1000) == ("DEGRADED", "p95 1200 ms above 1000 ms")
+    assert classify("UP", 900, 1000, 12.5, 10) == ("DEGRADED", "signal p95 12.5 ms above 10 ms")
+    assert classify("UP", 1200, 1000, 12.5, 10) == (
+        "DEGRADED", "p95 1200 ms above 1000 ms; signal p95 12.5 ms above 10 ms")
+    assert classify("DOWN", 1200, 1000, 12.5, 10) == ("DOWN", None)
