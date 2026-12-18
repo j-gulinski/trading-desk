@@ -105,7 +105,7 @@
   the strategy list polls every 2 s. These intervals and the 186 ms Finnhub response are far
   longer than anything measured here.
 
-## Indicator per call
+## Calculating per call
 
 <!-- calls -->
 | µs per call | p50 | p99 GC on | p99 GC off | Naive p50 | Not slower than naive |
