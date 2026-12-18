@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 714 588" width="856" height="705" role="img" aria-labelledby="title desc">
   <title>Strategy Service in one process</title>
-  <desc>HTTP threads, the stream client and the history loader feed one inbox. The runner updates strategies, replaces the snapshot, publishes signals and queues database writes and LIVE orders.</desc>
+  <desc>HTTP threads, the stream client and the history loader feed one inbox. The runner updates strategies, replaces the state snapshot after each quote, builds a chart only when HTTP asks for one, publishes signals and queues database writes and LIVE orders.</desc>
   <defs>
     <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
       <path d="M0 0.8 L9.5 5 L0 9.2 z" fill="#1d2327" />
@@ -89,7 +89,7 @@
   <g id="snap" class="inside">
     <rect class="nbox" x="346" y="146" width="104" height="56" rx="8" />
     <text class="nt" x="398" y="161.52">Snapshot</text>
-    <text class="ns" x="398" y="177.52">ready for</text>
+    <text class="ns" x="398" y="177.52">state for</text>
     <text class="ns" x="398" y="193.52">HTTP reads</text>
   </g>
   <g id="hub" class="inside">
@@ -121,9 +121,9 @@
   </g>
   <g id="http-inbox" class="edge">
     <path d="M150 184 L150 236 L246 236" />
-    <text class="elab left" x="158" y="199">create,</text>
-    <text class="elab left" x="158" y="214">delete,</text>
-    <text class="elab left" x="158" y="229">pause</text>
+    <text class="elab left" x="158" y="199">create, delete,</text>
+    <text class="elab left" x="158" y="214">pause,</text>
+    <text class="elab left" x="158" y="229">chart request</text>
   </g>
   <g id="loader-inbox" class="edge">
     <path d="M168 394 L246 394" />

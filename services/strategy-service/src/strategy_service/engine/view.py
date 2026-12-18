@@ -1,4 +1,5 @@
-"""What HTTP threads read about a strategy: built by the runner, never changed afterwards."""
+"""What HTTP threads read about a strategy: the state, refreshed by the runner after each
+observation, and the chart, built only when asked. Neither changes after it is built."""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -15,10 +16,6 @@ class StrategyView:
     and `freshness` with series.data_status."""
 
     state: dict
-    bars: tuple
-    open_bar: dict | None
-    simulation: dict | None
-    since_start: dict
     loading: bool
     freshness: Freshness | None
     last_received_at: datetime | None
@@ -26,11 +23,18 @@ class StrategyView:
     paused: bool
 
 
+@dataclass(frozen=True)
+class ChartView:
+    bars: tuple
+    open_bar: dict | None
+    simulation: dict | None
+    since_start: dict
+
+
 def strategy_view(running: RunningStrategy, series: BarSeries, freshness: Freshness | None) -> StrategyView:
     strategy = running.strategy
     last_bar = running.chart[-1] if running.chart else None
     received_at = last_received_at(series, freshness)
-    open_bar = series.builder.open_bar
     state = {
         "strategy_id": running.strategy_id,
         "type": running.strategy_type,
@@ -63,6 +67,17 @@ def strategy_view(running: RunningStrategy, series: BarSeries, freshness: Freshn
     }
     return StrategyView(
         state=state,
+        loading=series.loading,
+        freshness=freshness,
+        last_received_at=received_at,
+        last_signal=running.last_signal,
+        paused=running.paused,
+    )
+
+
+def chart_view(running: RunningStrategy, series: BarSeries) -> ChartView:
+    open_bar = series.builder.open_bar
+    return ChartView(
         bars=tuple(running.chart),
         open_bar=None if open_bar is None else {
             "bar_time": open_bar.bar_time,
@@ -77,11 +92,6 @@ def strategy_view(running: RunningStrategy, series: BarSeries, freshness: Freshn
         },
         simulation=running.simulation,
         since_start=running.since_start.view(),
-        loading=series.loading,
-        freshness=freshness,
-        last_received_at=received_at,
-        last_signal=running.last_signal,
-        paused=running.paused,
     )
 
 

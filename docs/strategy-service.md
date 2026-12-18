@@ -19,12 +19,14 @@ before a quote, the runner applies the pause first.
   - `Create` — add a strategy or replace it after a parameter change.
   - `SetPaused` — pause signals and orders while indicators keep updating.
   - `Delete` — remove the strategy and drop the series when its last strategy leaves.
+  - `ChartRequest` — build one strategy's bars and positions for the chart.
 
 ## What the runner keeps in memory
 
 - `series[key]` — shared bars and strategy IDs for one provider, symbol and interval.
 - `strategies[id]` — each strategy’s own indicators, state and chart.
-- `snapshot[id]` — a ready-to-read view. HTTP reads bypass the runner’s queue.
+- `snapshot[id]` — the strategy's current state, replaced after each quote. HTTP reads it
+  without going through the queue.
 
 ## Starting a strategy
 

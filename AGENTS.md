@@ -12,8 +12,15 @@ This file contains agent instructions, not a second project guide.
 Write in English for a developer opening the project for the first time. Give each topic
 one home and link to it from elsewhere. Keep diagrams with the flow they explain.
 
-- `README.md` introduces the desk, local setup and the flow across services. Keep the
-  system map here. Link to service guides for internal details.
+- `README.md` introduces the desk, first run and flow across services. Keep the system
+  map here. For a service, experiment or reference topic, add a short link under
+  **Inside the desk** or **Developer reference**. Keep topic-specific commands, results,
+  comparisons and diagrams on the linked page.
+- Before adding a page, check the existing guides and their links for the topic's home.
+  Update that page and link to it from other relevant guides. Keep benchmark analysis
+  in the report. Regenerate only the measurements and check the conclusions against them.
+- `docs/benchmarks.md` covers Strategy Service measurements and how to reproduce them.
+  `benchmark/README.md` covers the separate server comparison.
 - `docs/<service>.md` explains how one service works when it needs a dedicated guide.
   Use `docs/strategy-service.md` as the style reference.
 - `docs/architecture.md` explains significant design decisions and their trade-offs.

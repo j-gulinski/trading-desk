@@ -16,7 +16,7 @@ from desk_runtime.http import json_error, json_response, normalized_uuid, query_
 from desk_runtime.logging_config import get_logger
 
 from strategy_service.config import MAX_BAR_INTERVAL_SECONDS, settings
-from strategy_service.engine.messages import Create, Delete, SetPaused
+from strategy_service.engine.messages import ChartRequest, Create, Delete, SetPaused
 from strategy_service.engine.preview import preview
 from strategy_service.engine.replay import replay_summary
 from strategy_service.engine.runner import Runner
@@ -287,12 +287,18 @@ def get_strategy_bars(runner, strategy_id):
             limit = 0
         if not 1 <= limit <= settings.warmup_bars:
             return json_error(f"limit must be an integer between 1 and {settings.warmup_bars}", 400)
+    strategy_id = view.state["strategy_id"]
+    reply = _send(runner, lambda future: ChartRequest(strategy_id, future))
+    if reply is None:
+        return json_error("strategy runner is busy; try again", 503)
+    if not reply:
+        return _not_found(strategy_id)
     return json_response({
-        "strategy_id": view.state["strategy_id"],
-        "bars": view.bars[-limit:],
-        "open_bar": view.open_bar,
-        "historical_simulation": view.simulation,
-        "since_start": view.since_start,
+        "strategy_id": strategy_id,
+        "bars": reply.bars[-limit:],
+        "open_bar": reply.open_bar,
+        "historical_simulation": reply.simulation,
+        "since_start": reply.since_start,
     })
 
 

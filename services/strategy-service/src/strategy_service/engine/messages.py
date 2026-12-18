@@ -38,6 +38,15 @@ class Delete:
 
 
 @dataclass(frozen=True)
+class ChartRequest:
+    """A strategy's chart and positions, built when asked so the runner does not copy them on
+    every bar; the reply is False for an unknown strategy."""
+
+    strategy_id: str
+    reply: Future
+
+
+@dataclass(frozen=True)
 class SetPaused:
     strategy_id: str
     paused: bool

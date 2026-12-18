@@ -9,7 +9,7 @@ import pytest
 
 import reference
 from strategy_service.engine.messages import (
-    Create, Delete, HistoryFailed, HistoryLoaded, Observed, Reconnected, SetPaused,
+    ChartRequest, Create, Delete, HistoryFailed, HistoryLoaded, Observed, Reconnected, SetPaused,
 )
 from strategy_service.engine.metrics import Metrics
 from strategy_service.engine.publisher import Publisher
@@ -138,16 +138,16 @@ def test_warm_up_matches_replay_on_series_closes():
     assert status(runner.snapshot[strategy_id]) == LOADING
     load(runner, requests, prices)
 
-    view = runner.snapshot[strategy_id]
+    view, drawn = runner.snapshot[strategy_id], chart_of(runner, strategy_id)
     closes = prices[:-1][-WARMUP_BARS:]
     states, reference_strategy = expected("sma_crossover", closes)
-    assert [bar["close"] for bar in view.bars] == closes
-    assert [bar["state"] for bar in view.bars] == states
+    assert [bar["close"] for bar in drawn.bars] == closes
+    assert [bar["state"] for bar in drawn.bars] == states
     # no stream event for the pair yet
     assert status(view) == STALE
     assert view.state["indicators"] == reference_strategy.indicators
     assert view.state["warmup"] == {"required_bars": 50, "bars_seen": 300, "ready": True, "source": "HISTORY"}
-    assert view.open_bar["close"] == prices[-1] and view.open_bar["complete"] is False
+    assert drawn.open_bar["close"] == prices[-1] and drawn.open_bar["complete"] is False
 
 
 def test_two_strategies_share_bars_and_keep_own_state():
@@ -159,7 +159,7 @@ def test_two_strategies_share_bars_and_keep_own_state():
     load(runner, requests, prices)
 
     assert len(runner.series) == 1
-    sma_view, rsi_view = runner.snapshot[sma], runner.snapshot[rsi]
+    sma_view, rsi_view = chart_of(runner, sma), chart_of(runner, rsi)
     closes = prices[:-1]
     assert [bar["close"] for bar in sma_view.bars] == [bar["close"] for bar in rsi_view.bars] == closes
     assert [bar["state"] for bar in sma_view.bars] == expected("sma_crossover", closes)[0]
@@ -175,10 +175,10 @@ def test_strategy_added_to_a_live_series_warms_up_on_its_bars():
     assert len(requests) == 1
 
     held = prices[:-1][-WARMUP_BARS:]
-    view = runner.snapshot[later]
-    assert [bar["close"] for bar in view.bars] == held
-    assert [bar["state"] for bar in view.bars] == expected("ema_crossover", held, {"fast": 5, "slow": 10})[0]
-    assert [bar["close"] for bar in runner.snapshot[first].bars] == held
+    drawn = chart_of(runner, later)
+    assert [bar["close"] for bar in drawn.bars] == held
+    assert [bar["state"] for bar in drawn.bars] == expected("ema_crossover", held, {"fast": 5, "slow": 10})[0]
+    assert [bar["close"] for bar in chart_of(runner, first).bars] == held
 
 
 def test_strategy_created_while_catching_up_warms_up_after_history():
@@ -217,6 +217,7 @@ def test_deleting_the_last_strategy_drops_the_series_and_late_history():
     runner.process(Delete(strategy_id, reply))
     assert reply.result(timeout=0) is True
     assert runner.series == {} and runner.snapshot == {}
+    assert chart_of(runner, strategy_id) is False
 
     again = create(runner)
     runner.process(HistoryLoaded(KEY, old_series_id, minute_quotes([100.0, 101.0])))
@@ -262,12 +263,20 @@ def stored_from(bars, anchor_bar_time):
     ]
 
 
-def comparable(view):
+def chart_of(runner, strategy_id):
+    """What GET /strategies/<id>/bars asks the runner for."""
+    reply = Future()
+    runner.process(ChartRequest(strategy_id, reply))
+    return reply.result()
+
+
+def comparable(runner, strategy_id):
     """Everything a reader sees but where the bars came from: after a restart, bars read back from
     the database count as history."""
+    view, drawn = runner.snapshot[strategy_id], chart_of(runner, strategy_id)
     state = {name: value for name, value in view.state.items() if name != "warmup"}
-    bars = [{name: value for name, value in bar.items() if name != "source"} for bar in view.bars]
-    return state, bars, view.open_bar, view.simulation, view.since_start
+    bars = [{name: value for name, value in bar.items() if name != "source"} for bar in drawn.bars]
+    return state, bars, drawn.open_bar, drawn.simulation, drawn.since_start
 
 
 @pytest.mark.parametrize("strategy_type", ["ema_crossover", "rsi_reversion", "bollinger_reversion"])
@@ -299,7 +308,7 @@ def test_restart_from_anchor_matches_running_without_a_break(strategy_type):
     for quote in quotes[430:]:
         restarted.process(observed(quote))
 
-    assert comparable(restarted.snapshot[strategy_id]) == comparable(steady.snapshot[strategy_id])
+    assert comparable(restarted, strategy_id) == comparable(steady, strategy_id)
     after_restart = [event for event in steady.publisher.hub.events if event["bar_time"] >= quotes[429].provider_timestamp]
     assert [event["signal_id"] for event in restarted.publisher.hub.events] == [event["signal_id"] for event in after_restart]
 
@@ -311,7 +320,7 @@ def test_repeated_observations_after_reconnect_change_nothing():
     runner.process(HistoryLoaded(KEY, requests[-1][1], quotes[:300]))
     for quote in quotes[300:]:
         runner.process(observed(quote))
-    before = comparable(runner.snapshot[strategy_id])
+    before = comparable(runner, strategy_id)
     bars, signals = len(runner.records.bars), len(runner.publisher.hub.events)
 
     runner.process(Reconnected({}))
@@ -320,7 +329,7 @@ def test_repeated_observations_after_reconnect_change_nothing():
     runner.process(observed(quotes[-1]))
     runner.process(HistoryLoaded(KEY, requests[-1][1], quotes))
 
-    assert comparable(runner.snapshot[strategy_id])[1:] == before[1:]
+    assert comparable(runner, strategy_id)[1:] == before[1:]
     assert (len(runner.records.bars), len(runner.publisher.hub.events)) == (bars, signals)
     assert runner.series[KEY].rejected[Rejection.DUPLICATE] == 1
 
@@ -344,7 +353,7 @@ def test_signals_follow_state_changes_once_warmed():
     assert len(runner.metrics.latency_us) == len(runner.metrics.strategy_update_us) == live_signals
     assert runner.metrics.signals == len(runner.publisher.hub.events)
 
-    chart = runner.snapshot[strategy_id].bars
+    chart = chart_of(runner, strategy_id).bars
     changes = [(now["bar_time"], before["state"], now["state"])
                for before, now in zip(chart, chart[1:]) if now["state"] != before["state"]
                and now["bar_time"] >= quotes[299].provider_timestamp]
@@ -380,7 +389,7 @@ def test_failed_top_up_lets_the_stream_go_on():
 
     view = runner.snapshot[strategy_id]
     assert status(view) != LOADING and len(requests) == 2
-    assert view.bars[-1]["bar_time"] == quotes[-2].provider_timestamp
+    assert chart_of(runner, strategy_id).bars[-1]["bar_time"] == quotes[-2].provider_timestamp
 
 
 def test_a_new_series_takes_its_pairs_freshness_at_once():
@@ -430,11 +439,11 @@ def test_live_strategy_hands_an_order_on_each_open_and_close():
     kinds = [kind for kind, _ in expected_orders]
     assert "open" in kinds and "close" in kinds
     assert runner.orders.handed == expected_orders
-    chart = runner.snapshot[strategy_id].bars
+    chart = chart_of(runner, strategy_id).bars
     turns = [now["bar_time"] for before, now in zip(chart, chart[1:])
              if (before["state"] == "LONG") != (now["state"] == "LONG")]
     assert runner.snapshot[strategy_id].state["position_since"] == turns[-1]
-    closes = {bar["bar_time"]: bar["close"] for bar in runner.snapshot[strategy_id].bars}
+    closes = {bar["bar_time"]: bar["close"] for bar in chart_of(runner, strategy_id).bars}
     assert all(event["price"] == closes[event["bar_time"]] for event in events)
     assert runner.records.ordered == [event["state"] == "LONG" or event["previous_state"] == "LONG"
                                       for event in events]
@@ -501,7 +510,7 @@ def test_paused_strategy_takes_bars_but_publishes_and_orders_nothing():
     assert during_pause and paused.publisher.hub.events == []
     assert paused.records.signals == [] and paused.orders.handed == []
     assert "SIGNAL_STATE_CHANGED" not in paused.records.audits
-    assert comparable(paused.snapshot[strategy_id])[1:] == comparable(steady.snapshot[strategy_id])[1:]
+    assert comparable(paused, strategy_id)[1:] == comparable(steady, strategy_id)[1:]
 
     assert set_paused(paused, strategy_id, False) is True
     assert paused.snapshot[strategy_id].paused is False
@@ -512,7 +521,7 @@ def test_paused_strategy_takes_bars_but_publishes_and_orders_nothing():
     after_resume = steady.publisher.hub.events[len(during_pause):]
     assert after_resume and signals_of(paused.publisher.hub.events) == signals_of(after_resume)
     assert paused.records.signals == paused.publisher.hub.events
-    chart = {bar["bar_time"]: bar for bar in paused.snapshot[strategy_id].bars}
+    chart = {bar["bar_time"]: bar for bar in chart_of(paused, strategy_id).bars}
     first = paused.publisher.hub.events[0]
     previous_bar = first["bar_time"] - timedelta(minutes=1)
     assert first["previous_state"] == chart[previous_bar]["state"] != first["state"]
@@ -539,7 +548,7 @@ def test_strategy_restored_paused_stays_paused():
 
     view = restarted.snapshot[strategy_id]
     assert view.paused is True
-    assert comparable(view)[1:] == comparable(steady.snapshot[strategy_id])[1:]
+    assert comparable(restarted, strategy_id)[1:] == comparable(steady, strategy_id)[1:]
     assert steady.publisher.hub.events[-1]["bar_time"] > quotes[349].provider_timestamp
     assert restarted.publisher.hub.events == [] and restarted.orders.handed == []
 
@@ -595,6 +604,7 @@ def test_parameter_change_replays_from_the_anchor_like_a_restart(kind):
     series = live.series[key]
     assert anchor_bar_time < series.bars[0].bar_time
     neighbour_before = live.snapshot[neighbour]
+    neighbour_bars = chart_of(live, neighbour).bars
     signals, orders = len(live.publisher.hub.events), len(live.orders.handed)
     stored_bars = len(live.records.bars)
 
@@ -633,7 +643,7 @@ def test_parameter_change_replays_from_the_anchor_like_a_restart(kind):
     entered = len(live.records.bars) - stored_bars
     assert entered > 0
     neighbour_after = live.snapshot[neighbour]
-    assert neighbour_after.bars[:-entered] == neighbour_before.bars[entered:]
+    assert chart_of(live, neighbour).bars[:-entered] == neighbour_bars[entered:]
     assert (neighbour_after.state["warmup"]["bars_seen"]
             == neighbour_before.state["warmup"]["bars_seen"] + entered)
 
@@ -648,8 +658,9 @@ def test_parameter_change_replays_from_the_anchor_like_a_restart(kind):
         stored=stored,
     ))
     replaced, again = live.snapshot[strategy_id], restarted.snapshot[strategy_id]
-    bars, _, simulation, since_start = comparable(replaced)[1:]
-    assert (bars, simulation, since_start) == (comparable(again)[1], *comparable(again)[3:])
+    bars, _, simulation, since_start = comparable(live, strategy_id)[1:]
+    again_bars, _, *again_rest = comparable(restarted, strategy_id)[1:]
+    assert (bars, simulation, since_start) == (again_bars, *again_rest)
     assert replaced.state["indicators"] == again.state["indicators"]
     assert replaced.state["state"] == again.state["state"]
     assert replaced.state["params"] == new_params
@@ -657,7 +668,7 @@ def test_parameter_change_replays_from_the_anchor_like_a_restart(kind):
     for observation in observations[652:]:
         feed(live, observation)
         feed(restarted, observation)
-    assert comparable(live.snapshot[strategy_id]) == comparable(restarted.snapshot[strategy_id])
+    assert comparable(live, strategy_id) == comparable(restarted, strategy_id)
     published = [event for event in live.publisher.hub.events[signals:]
                  if event["strategy_id"] == strategy_id]
     assert published and signals_of(published) == signals_of(restarted.publisher.hub.events)
@@ -683,7 +694,7 @@ def test_stale_series_holds_its_strategy_at_wait_until_data_returns():
     assert stale_events(runner) == [] and suppressed(runner) == []
     view = runner.snapshot[strategy_id]
     state, signals, orders = view.state["state"], len(runner.records.signals), len(runner.orders.handed)
-    last_bar = view.bars[-1]
+    last_bar = chart_of(runner, strategy_id).bars[-1]
 
     now[0] = quotes[349].received_at + STALE_AFTER
     runner.check()
@@ -715,7 +726,7 @@ def test_stale_series_holds_its_strategy_at_wait_until_data_returns():
     now[0] = quotes[449].received_at + STALE_AFTER
     for quote in quotes[350:450]:
         runner.process(observed(quote))
-    chart = runner.snapshot[strategy_id].bars
+    chart = chart_of(runner, strategy_id).bars
     held = [(before["state"], after["state"], after["reason"]) for before, after in zip(chart, chart[1:])
             if after["state"] != before["state"] and after["bar_time"] >= quotes[349].provider_timestamp]
     assert held and len(runner.publisher.hub.events) == published
@@ -731,7 +742,7 @@ def test_stale_series_holds_its_strategy_at_wait_until_data_returns():
         runner.process(observed(quote))
     resumed = runner.publisher.hub.events[published:]
     assert resumed and stale_events(runner) == [event]
-    chart = {bar["bar_time"]: bar for bar in runner.snapshot[strategy_id].bars}
+    chart = {bar["bar_time"]: bar for bar in chart_of(runner, strategy_id).bars}
     first = resumed[0]
     assert first["previous_state"] == chart[first["bar_time"] - timedelta(minutes=1)]["state"]
     assert runner.records.signals[signals:] == resumed

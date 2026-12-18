@@ -242,7 +242,9 @@ a bar closed after `created_at`.
 `GET /strategy/strategies/<id>/bars?limit=…` returns closed bars (1–300, default 300).
 Each has `bar_time`, `end_time`, `open`, `high`, `low`, `close`, `quotes`, `source`,
 `complete: true` and the resulting `indicators`, `state` and `reason`. The separate
-`open_bar` has `complete: false` or is null, including for provider bars.
+`open_bar` has `complete: false` or is null, including for provider bars. The runner builds
+the response on request: an invalid limit returns 400, an unknown strategy 404 and a runner that
+does not answer within 5 seconds 503.
 
 - `historical_simulation` — `signals` and `summary` on the bars that ended by `created_at` (null
   until the warm-up ends). A signal has `entry_time`, `entry_price`, `entry_reason`, `exit_time`,

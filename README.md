@@ -86,4 +86,5 @@ and makes audit events searchable.
 ## Developer reference
 
 - [Architecture](docs/architecture.md) · [API and streams](docs/api.md) · [Data model](docs/data-model.md)
-- [Development and checks](docs/development.md) · [Server benchmarks](benchmark/README.md) · [Original report (PDF)](docs/report.pdf)
+- [Development and checks](docs/development.md) · [Strategy benchmarks](docs/benchmarks.md)
+- [Server benchmarks](benchmark/README.md) · [Original report (PDF)](docs/report.pdf)

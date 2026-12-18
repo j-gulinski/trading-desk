@@ -42,8 +42,8 @@ packages and test tools. The checks run without a database or API keys.
 python3.14 -m venv .venv
 .venv/bin/python -m pip install -r requirements-dev.txt
 .venv/bin/python -m pip check
-.venv/bin/python -m compileall -q libs services db tests tools
-.venv/bin/ruff check libs services db tests tools
+.venv/bin/python -m compileall -q libs services db tests tools benchmarks
+.venv/bin/ruff check libs services db tests tools benchmarks
 .venv/bin/python -m pytest -q
 (cd frontend && npm ci && npm run check)
 ```
@@ -53,6 +53,7 @@ python3.14 -m venv .venv
 - **Orders, valuations and risk** — `.venv/bin/python -m pytest -q tests/test_desk.py`.
 - **Strategy** — `.venv/bin/python -m pytest -q tests/strategy` covers indicators, runner,
   replay and order handling. Long series use independent reference calculations.
+  See [Strategy benchmarks](benchmarks.md#reproduction) for latency and throughput checks.
 - **Frontend** — `npm run check` builds the app and runs oxlint and knip. For hot reload,
   run `npm run dev` in `frontend`. Set `API_GATEWAY_URL` if the gateway differs from `http://localhost:3000`.
 - **Running services** — rebuild after backend edits with `docker compose up -d --build --wait`.

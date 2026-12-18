@@ -1,7 +1,8 @@
 """The runner thread: it alone changes bar series and strategies; others read its snapshot.
 
 Nothing here waits for I/O: history is requested from the loader, records go to the writer's
-queue, orders to the order worker's queue, and views are swapped in memory. Logging in the loop
+queue, orders to the order worker's queue, and state views are swapped in memory. A chart is
+built only when HTTP asks for it. Logging in the loop
 stays at DEBUG.
 """
 
@@ -15,7 +16,7 @@ from desk_runtime.logging_config import get_logger
 
 from strategy_service.engine.chart import SinceStart, simulate
 from strategy_service.engine.messages import (
-    Create, Delete, HistoryFailed, HistoryLoaded, Observed, Reconnected, SetPaused,
+    ChartRequest, Create, Delete, HistoryFailed, HistoryLoaded, Observed, Reconnected, SetPaused,
 )
 from strategy_service.engine.metrics import Metrics
 from strategy_service.engine.publisher import Publisher, signal_event, stale_event
@@ -23,7 +24,7 @@ from strategy_service.engine.running import LIVE, RunningStrategy
 from strategy_service.engine.series import (
     STALE, BarSeries, SeriesKey, data_status, last_received_at,
 )
-from strategy_service.engine.view import StrategyView, strategy_view
+from strategy_service.engine.view import StrategyView, chart_view, strategy_view
 from strategy_service.market.bars import (
     BARS, HISTORY, STREAM, Bar, Freshness, Rejection, closed_bar,
 )
@@ -95,6 +96,8 @@ class Runner:
                 self._delete(message)
             case SetPaused():
                 self._set_paused(message)
+            case ChartRequest():
+                self._chart(message)
             case HistoryLoaded():
                 self._history_loaded(message)
             case HistoryFailed():
@@ -223,6 +226,11 @@ class Runner:
         running.paused = message.paused
         self._publish(self.series[running.key])
         message.reply.set_result(True)
+
+    def _chart(self, message: ChartRequest):
+        running = self.strategies.get(message.strategy_id)
+        message.reply.set_result(
+            False if running is None else chart_view(running, self.series[running.key]))
 
     def _observed(self, message: Observed):
         event = message.event

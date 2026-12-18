@@ -9,7 +9,7 @@ from strategy_service.engine.messages import HistoryLoaded
 from strategy_service.engine.series import SeriesKey
 from strategy_service.market.bars import HISTORY, BarBuilder, ProviderBar
 from strategy_service.strategies import create_strategy
-from test_runner import T0, WARMUP_BARS, create, make_runner, minute_quotes, observed
+from test_runner import T0, WARMUP_BARS, chart_of, create, make_runner, minute_quotes, observed
 
 
 def entries(states_and_closes):
@@ -111,6 +111,6 @@ def test_history_then_stream_matches_one_replay(kind, interval):
         runner.process(HistoryLoaded(key, requests[-1][1], observations[:split]))
         for observation in observations[split:]:
             runner.process(observed(observation, key))
-        view = runner.snapshot[strategy_id]
-        assert [(bar["bar_time"], bar["state"]) for bar in view.bars] == expected, split
-        assert open_bar_prices(view.open_bar) == expected_open, split
+        drawn = chart_of(runner, strategy_id)
+        assert [(bar["bar_time"], bar["state"]) for bar in drawn.bars] == expected, split
+        assert open_bar_prices(drawn.open_bar) == expected_open, split
